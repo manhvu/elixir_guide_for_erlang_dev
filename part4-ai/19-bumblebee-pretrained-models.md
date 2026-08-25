@@ -1,0 +1,450 @@
+# Chapter 19 — Bumblebee: Pre-trained Models
+
+Bumblebee runs Hugging Face models directly in Elixir — **zero Python, zero
+conversion**. Models download on first run (~6MB–2GB) and cache locally.
+
+Companion notebook: `livebooks/bumblebee_examples.livemd`.
+
+## 19.1 Setup & Backend Rule
+
+```elixir
+Mix.install([
+  {:bumblebee, "~> 0.7"},
+  {:axon, "~> 0.8"},
+  {:nx, "~> 0.13"},
+  {:exla, "~> 0.13"},
+  {:stb_image, "~> 0.6"},
+  {:req, "~> 0.7"}
+])
+
+Nx.default_backend(EXLA.Backend)   # required for Bumblebee (see Ch 17 warning)
+```
+
+> `EMLX.Backend` is currently incompatible with Bumblebee + Nx 0.13 — use
+> EXLA even on macOS (CPU by default).
+
+What happens under the hood for every recipe below:
+
+```mermaid
+flowchart TD
+    HF["Hugging Face Hub"] --> LOAD["Bumblebee.load_model/1<br/>downloads config + weights (.safetensors)"]
+    LOAD --> PRE["Preprocessing<br/>tokenizer / featurizer"]
+    PRE --> JIT["Nx.Defn compilation (EXLA)<br/>→ optimized kernel"]
+    JIT --> FWD["Model forward pass"]
+    FWD --> POST["Postprocessing<br/>softmax / normalize / labels"]
+    POST --> OUT["plain Elixir data structures"]
+```
+
+### The Load Triple
+
+Every task below assembles the same three pieces — learn it once, read any
+recipe forever:
+
+| Piece | Loader | Role |
+|-------|--------|------|
+| Model | `Bumblebee.load_model/2` | weights + config, the compiled network |
+| Tokenizer / Featurizer | `load_tokenizer/2`, `load_featurizer/2` | raw input → ids/pixels/spectrograms |
+| Task binding | `Bumblebee.Text.*`, `.Vision.*`, `.Audio.*` | model + pre/post → `Nx.Serving` |
+
+Boundaries are explicit, in the Erlang tradition: strings never enter the
+network. They become token ids whose vocabulary, casing, and special tokens
+must match those the weights were trained against — mismatched pairs degrade
+silently, no exception raised.
+
+Downloads cache under the OS user-cache directory (`~/.cache/bumblebee` on
+Linux; override with `config :bumblebee, :cache_dir`). First load fetches
+and verifies; later loads reuse. Deployments point the cache at a mounted
+volume and pre-warm it during image build so nodes start inference-ready.
+
+## 19.2 Text Classification (BERT)
+
+```elixir
+{:ok, model_info} =
+  Bumblebee.load_model({:hf, "distilbert-base-uncased-finetuned-sst-2-english"})
+
+# The fine-tuned repo lacks a Rust-compatible tokenizer.json;
+# load the tokenizer from the base model (same tokenizer architecture).
+{:ok, tokenizer} = Bumblebee.load_tokenizer({:hf, "distilbert-base-uncased"})
+
+serving = Bumblebee.Text.text_classification(model_info, tokenizer)
+
+Nx.Serving.run(serving, "This movie was absolutely amazing!")
+#=> %{predictions: [%{label: "POSITIVE", score: 0.999}]}
+```
+
+**Tokenizer gotcha** repeats across repos (NER, QA): when a fine-tuned repo
+has no `tokenizer.json`, pull the tokenizer from its base model.
+
+Mechanically, `text_classification/3` compiles tokenize → DistilBERT forward
+pass → softmax over the sentiment head. Treat scores as confidence, not
+truth: argmax decides, but route sub-threshold scores to human review —
+guard clauses for uncertainty. Lists batch naturally,
+`Nx.Serving.run(serving, [text1, text2])`; handy in notebooks, while traffic
+at scale belongs behind a supervised serving process (Ch 20).
+
+## 19.3 Zero-Shot Classification
+
+Classify into *arbitrary* labels without task-specific training (NLI-based:
+premise vs "This text is about {label}", entailment scoring):
+
+```elixir
+{:ok, model_info} = Bumblebee.load_model({:hf, "facebook/bart-large-mnli"})
+{:ok, tokenizer} = Bumblebee.load_tokenizer({:hf, "facebook/bart-large-mnli"})
+
+labels = ["New booking", "Update booking", "Cancel booking", "Refund", "Complaint", "delay"]
+
+serving = Bumblebee.Text.zero_shot_classification(model_info, tokenizer, labels)
+
+Nx.Serving.run(serving, "I need a room with two beds for tomorrow")
+#=> %{predictions: [%{label: "New booking", score: ...}, ...]}
+```
+
+The NLI framing costs one forward pass per label but makes labels *data*
+rather than weights: revise the taxonomy by editing the list, no retraining.
+Expect softer score distributions than from fine-tuned classifiers —
+calibrate thresholds on your own texts before trusting absolute numbers.
+
+## 19.4 Text Generation (GPT-2)
+
+```elixir
+{:ok, model_info} = Bumblebee.load_model({:hf, "openai-community/gpt2"})
+{:ok, tokenizer} = Bumblebee.load_tokenizer({:hf, "openai-community/gpt2"})
+{:ok, gen_config} = Bumblebee.load_generation_config({:hf, "openai-community/gpt2"})
+
+# Generation controls live on the generation config, not serving opts
+gen_config =
+  Bumblebee.configure(gen_config,
+    max_new_tokens: 100,
+    temperature: 0.7,
+    extra_config: %{"top_k" => 50}
+  )
+
+serving =
+  Bumblebee.Text.generation(model_info, tokenizer, gen_config,
+    defn_options: [compiler: EXLA]
+  )
+
+Nx.Serving.run(serving, "The future of Elixir and the BEAM is")
+```
+
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| `max_new_tokens` | 20 | Generation length |
+| `temperature` | 1.0 | Sampling temperature (0 = greedy) |
+| `top_k` / `top_p` | 50 / 1.0 | Truncation sampling |
+| `repetition_penalty` | 1.0 | Discourage loops |
+
+Why config-not-opts: decoding strategy is part of the compiled autoregressive
+loop (`for step in 1..max_new_tokens: logits → filter → sample → append`).
+
+Strategies, mapped to knobs:
+
+- **Greedy** (low/no temperature): argmax per step — deterministic, loop-
+  prone; `repetition_penalty` breaks the loops.
+- **Sampling**: `temperature` sharpens or flattens the distribution; `top_k`
+  truncates to the k likeliest tokens; `top_p` keeps the smallest prefix set
+  whose probabilities sum past p. Temperature 0.7 + top_p 0.9 is a common
+  baseline.
+- **Beam search** (`num_beams`): maintains competing candidate sequences —
+  higher quality for summarization/translation at roughly beams-times the
+  compute. Overkill for chat-style continuation.
+
+In interactive settings perceived latency dominates user judgment, which is
+why streaming (next) usually matters more than decoding refinements.
+
+### Streaming for LiveView
+
+```elixir
+serving =
+  Bumblebee.Text.generation(model_info, tokenizer, gen_config,
+    stream: true,
+    defn_options: [compiler: EXLA, client: :host]
+  )
+
+stream_result = Nx.Serving.run(serving, prompt)
+#=> [%{results: [%{text: partial}]}, ...]   # one chunk per token/step,
+#                                            # cumulative text per chunk
+```
+
+Consume chunks in `handle_info` and push deltas to the browser.
+
+Chunks carry cumulative text, so the client renders the latest chunk as-is —
+no assembly logic. Pipe deltas through PubSub: serving → broadcast →
+LiveView → browser, while the serving process keeps admitting other
+requests the whole time.
+
+## 19.5 Vision: Image Classification & Embeddings
+
+```elixir
+# Classification with ViT (~86M params, ImageNet)
+{:ok, model_info} = Bumblebee.load_model({:hf, "google/vit-base-patch16-224"})
+{:ok, featurizer} = Bumblebee.load_featurizer({:hf, "google/vit-base-patch16-224"})
+
+serving =
+  Bumblebee.Vision.image_classification(model_info, featurizer,
+    top_k: 5,
+    compile: [batch_size: 1],
+    defn_options: [compiler: EXLA, client: :host]
+  )
+
+image_url = "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/beignets-task-guide.png"
+{:ok, %Req.Response{body: image_data}} = Req.get(image_url)
+image = StbImage.read_binary!(image_data)
+
+Nx.Serving.run(serving, image)
+#=> %{predictions: [%{label: "beignet", score: 0.98}, ...]}
+```
+
+Featurizer pipeline: resize to 224×224 → normalize → patchify into 16×16
+patches.
+
+```elixir
+# CLIP image embeddings — note the explicit vision module selector
+{:ok, clip_info} =
+  Bumblebee.load_model({:hf, "openai/clip-vit-base-patch32"},
+    module: Bumblebee.Vision.ClipVision   # repo has both encoders!
+  )
+{:ok, featurizer} = Bumblebee.load_featurizer({:hf, "openai/clip-vit-base-patch32"})
+
+serving =
+  Bumblebee.Vision.image_embedding(clip_info, featurizer,
+    compile: [batch_size: 1],
+    defn_options: [compiler: EXLA, client: :host]
+  )
+
+%{embedding: emb} = Nx.Serving.run(serving, image)   # L2-normalized vector
+```
+
+Use embeddings for similarity search (dot product ≈ cosine), clustering,
+zero-shot classification against text embeddings.
+
+Sizing intuition: ViT-base is ~86M params ≈ 330MB in f32 (halved in bf16);
+CLIP ships two towers, so load only the encoder you call. Compiled
+executables pin shapes — `compile: [batch_size: 1]` trades batching
+flexibility for steady single-request latency, the right trade until volume
+proves otherwise.
+
+## 19.6 NER and Question Answering
+
+```elixir
+# Named Entity Recognition
+{:ok, ner_info} = Bumblebee.load_model({:hf, "dslim/bert-base-NER"})
+{:ok, ner_tok} = Bumblebee.load_tokenizer({:hf, "google-bert/bert-base-cased"})
+
+serving = Bumblebee.Text.token_classification(ner_info, ner_tok, aggregation: :same)
+
+Nx.Serving.run(serving, "Apple Inc. is based in Cupertino, California.")
+#=> %{entities: [%{label: "ORG", phrase: "Apple Inc.", score: 0.99}, ...
+#                 %{label: "LOC", phrase: "Cupertino"}, ...]}
+```
+
+Aggregation strategies: `:simple` (per-token), `:same` (merge consecutive
+same-label subwords — default for NER), plus `:first`, `:max`, `:average`.
+
+Why aggregation exists: WordPiece splits "Cupertino" into subword tokens,
+each scored independently. `:same` stitches consecutive same-label subwords
+back into phrases — the difference between a bag of token scores and the
+clean entity list shown above.
+
+```elixir
+# Extractive QA
+{:ok, qa_info} = Bumblebee.load_model({:hf, "deepset/roberta-base-squad2"})
+{:ok, qa_tok} = Bumblebee.load_tokenizer({:hf, "FacebookAI/roberta-base"})
+
+serving = Bumblebee.Text.question_answering(qa_info, qa_tok)
+
+Nx.Serving.run(serving, %{
+  question: "What does Elixir run on?",
+  context: "Elixir runs on the BEAM VM, which provides massive concurrency."
+})
+#=> %{answer: "the BEAM VM", score: 0.95, start: 11, end: 20}
+```
+
+## 19.7 Text Embeddings for Semantic Search
+
+```elixir
+{:ok, model_info} =
+  Bumblebee.load_model({:hf, "sentence-transformers/all-MiniLM-L6-v2"})
+{:ok, tokenizer} =
+  Bumblebee.load_tokenizer({:hf, "sentence-transformers/all-MiniLM-L6-v2"})
+
+serving =
+  Bumblebee.Text.text_embedding(model_info, tokenizer,
+    output_attribute: :hidden_state,   # select token-level output...
+    output_pool: :mean_pooling,        # ...then pool tokens...
+    embedding_processor: :l2_norm       # ...then normalize
+  )
+
+texts = [
+  "Elixir is a functional programming language",
+  "The BEAM provides massive concurrency",
+  "Phoenix is a web framework for Elixir"
+]
+
+results = Nx.Serving.run(serving, texts)             # 384-dim each
+embeddings = Nx.stack(Enum.map(results, & &1.embedding))   # {3, 384}
+
+[%{embedding: query_emb}] = Nx.Serving.run(serving, ["How does Elixir handle concurrency?"])
+scores = Nx.dot(embeddings, Nx.transpose(query_emb)) |> Nx.to_flat_list()
+# pick argmax — L2-normalized so dot product == cosine similarity
+```
+
+(`output_attribute: :hidden_state` is needed because the default pooled state
+is already rank-2; you must pool from rank-3 token states.)
+
+A ranking helper, boring on purpose:
+
+```elixir
+defmodule SemanticSearch do
+  def top_k(query_embedding, doc_embeddings, k \\ 3) do
+    doc_embeddings
+    |> Nx.dot(Nx.transpose(query_embedding))  # scores in [-1, 1]
+    |> Nx.to_flat_list()
+    |> Enum.with_index()
+    |> Enum.sort(:desc)
+    |> Enum.take(k)
+  end
+end
+```
+
+L2-normalized vectors make dot product equal cosine similarity, bounded in
+`[-1, 1]`. Brute-force ranking stays snappy into the tens of thousands of
+documents; graduate to pgvector/HNSW only when measurement says so.
+Calibrate "similar" thresholds per model and corpus — 0.3+ often relates for
+MiniLM-class encoders, but trust your data over folklore.
+
+## 19.8 Stable Diffusion (GPU Recommended)
+
+Multi-component load; bfloat16 halves memory (~4GB VRAM for SD 1.5):
+
+```elixir
+repo_id = "runwayml/stable-diffusion-v1-5"
+opts = [type: :bf16]
+
+{:ok, tokenizer} = Bumblebee.load_tokenizer({:hf, "openai/clip-vit-large-patch14"})
+{:ok, text_encoder} = Bumblebee.load_model({:hf, repo_id, subdir: "text_encoder"}, opts)
+{:ok, unet} = Bumblebee.load_model({:hf, repo_id, subdir: "unet"}, opts)
+{:ok, vae} = Bumblebee.load_model({:hf, repo_id, subdir: "vae"}, [architecture: :decoder] ++ opts)
+{:ok, scheduler} = Bumblebee.load_scheduler({:hf, repo_id, subdir: "scheduler"})
+{:ok, safety_checker} = Bumblebee.load_model({:hf, repo_id, subdir: "safety_checker"}, opts)
+{:ok, featurizer} = Bumblebee.load_featurizer({:hf, repo_id, subdir: "feature_extractor"})
+
+serving =
+  Bumblebee.Diffusion.StableDiffusion.text_to_image(
+    text_encoder, unet, vae, tokenizer, scheduler,
+    num_steps: 20,
+    guidance_scale: 7.5,
+    num_images_per_prompt: 2,
+    safety_checker: safety_checker,
+    safety_checker_featurizer: featurizer,
+    compile: [batch_size: 1, sequence_length: 77],
+    defn_options: [compiler: EXLA]
+  )
+
+Kino.start_child({Nx.Serving, name: :stable_diffusion, serving: serving})
+
+output =
+  Nx.Serving.batched_run(:stable_diffusion, %{
+    prompt: "A futuristic Elixir logo, glowing purple, cyberpunk style",
+    negative_prompt: "blurry, low quality"
+  })
+```
+
+Tuning: `num_steps` 20–50 (quality vs speed), `guidance_scale` ~7.5 (prompt
+adherence), bf16 on Ampere+/Apple Silicon.
+
+The negative prompt is guidance, not filtering: classifier-free guidance
+computes a conditional and an unconditional direction each step and pushes
+away from the latter — substituting your negative prompt's embeddings for
+the unconditional branch steers composition. Keep `num_images_per_prompt`
+consistent with `compile: [batch_size: ...]`, or shape specialization will
+recompile per mismatch.
+
+## 19.9 Model Selection Cheat Sheet
+
+| Task | Model | Size |
+|------|-------|------|
+| Sentiment | `distilbert-base-uncased-finetuned-sst-2-english` | 250MB |
+| Zero-shot | `facebook/bart-large-mnli` | 1.6GB |
+| Generation | `openai-community/gpt2-medium` | 1.5GB |
+| Image class | `microsoft/resnet-50` | 100MB |
+| Image class | `google/vit-base-patch16-224` | 330MB |
+| Image embed | `openai/clip-vit-base-patch32` | 330MB |
+| Speech→text | `openai/whisper-tiny` → `-small` | 39–466MB |
+| Text embed | `sentence-transformers/all-MiniLM-L6-v2` | 90MB |
+| Text-to-image | `runwayml/stable-diffusion-v1-5` | 4GB+ |
+
+Browse more: <https://huggingface.co/models?library=bumblebee>
+
+Selection heuristics: pick the smallest model clearing your quality bar —
+download size, RAM footprint, and latency scale together, and a tiny variant
+serving today beats a large variant arriving next sprint. Latency-sensitive
+paths want distilled checkpoints (DistilBERT, MiniLM); offline
+quality-maximal jobs can afford bart-large. Read each model card's license
+before shipping.
+
+## 19.10 Speech-to-Text With Whisper
+
+Same triple, audio edition: the featurizer turns PCM samples into log-mel
+spectrograms; the decoder emits text tokens autoregressively.
+
+```elixir
+{:ok, model_info} = Bumblebee.load_model({:hf, "openai/whisper-tiny"})
+{:ok, featurizer} = Bumblebee.load_featurizer({:hf, "openai/whisper-tiny"})
+{:ok, tokenizer}  = Bumblebee.load_tokenizer({:hf, "openai/whisper-tiny"})
+
+serving =
+  Bumblebee.Audio.speech_to_text(model_info, featurizer, tokenizer,
+    max_new_tokens: 100,
+    num_beams: 5,
+    compile: [batch_size: 1, sequence_length: 300]
+  )
+```
+
+Input is a map of raw PCM data plus its sample rate — decode and resample
+to 16kHz yourself (FFmpeg, or `Kino.Input.audio/1` in Livebook):
+
+```elixir
+Nx.Serving.run(serving, %{"data" => pcm_binary, "sampling_rate" => 16000})
+#=> %{chunks: [%{text: "transcribed speech appears here", ...}]}
+```
+
+Practice notes:
+
+- Start with `whisper-tiny` (39MB) and upgrade on evidence — `-base`,
+  `-small` buy accuracy with download size and latency.
+- Long recordings are chunked internally; tiny/base transcribe near
+  real-time on laptop CPUs.
+- Multilingual out of the box; language and task (transcribe vs translate)
+  come from the model config.
+
+## Explore More
+
+- [Bumblebee docs](https://hexdocs.pm/bumblebee/) — every supported
+  architecture and task, with runnable examples per task module
+- [Bumblebee examples folder](https://github.com/elixir-nx/bumblebee/tree/main/examples)
+  — Livebooks for SD, Whisper speech-to-text, and more
+- [Hugging Face Hub](https://huggingface.co/models) — filter by `bumblebee`
+  library tag; model cards list required featurizer/tokenizer companions
+- `livebooks/bumblebee_examples.livemd` in this repo — text/vision/embedding
+  recipes matching §19.2–19.7
+- Exercise idea: build a tiny semantic search over your own notes using
+  §19.7's embedding serving plus a brute-force dot-product ranking — then
+  swap in pgvector once it works
+
+## Checkpoint
+
+1. Why load a tokenizer from the base model sometimes?
+2. Where do `top_k`/`temperature` go — serving options or generation config?
+3. What makes CLIP loading different from ViT?
+
+<details><summary>Answers</summary>
+
+1. Fine-tuned repos often lack a Rust-compatible `tokenizer.json`; the base
+   repo ships the same tokenizer architecture.
+2. The generation config — they parameterize the compiled decoding loop.
+3. The repo contains both vision and text encoders, so pass
+   `module: Bumblebee.Vision.ClipVision` to select the encoder.
+</details>
+
+**Next:** [Chapter 20 — Production Inference: Nx.Serving](20-production-inference-nx-serving.md)

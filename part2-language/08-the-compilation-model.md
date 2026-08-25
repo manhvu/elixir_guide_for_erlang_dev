@@ -1,0 +1,201 @@
+# Chapter 8 — The Compilation Model
+
+An Erlang developer already knows the destination: BEAM bytecode. This
+chapter confirms there is no runtime surprise waiting — and shows exactly
+where Elixir adds steps.
+
+## 8.1 From `.ex` to Execution
+
+```mermaid
+flowchart TD
+    SRC["Elixir source (.ex)"] --> AST["Parse → AST"]
+    AST --> EXP["Macro expansion<br/>← Ch 06 lives here"]
+    EXP --> LOW["Lowered to Erlang/BEAM code"]
+    LOW --> BC["BEAM bytecode (.beam)"]
+    BC --> VM["BEAM VM / OTP"]
+    VM --> P["Processes<br/>schedulers · GC<br/>distribution"]
+```
+
+Steps at a high level:
+
+1. **Parse** — source becomes the internal AST representation
+2. **Macro expansion** — macros execute at compile time, transform/generate
+   code (types from Ch 07 are checked around here too)
+3. **Compilation** — resulting program compiled to BEAM-compatible modules
+4. **`.beam` output** — same file format Erlang produces
+5. **Runtime** — OTP executes them exactly as Erlang modules
+
+You can prove identity to yourself:
+
+```bash
+mix compile
+erl -pa _build/dev/lib/hello/ebin
+1> code:which(Hello).
+2> Hello:module_info().        % exports, attributes — a normal BEAM module
+3> Hello.add(1, 2).            % call it like any Erlang module
+```
+
+Your Elixir module is callable from Erlang as any other module — because it
+*is* one. (Names are atoms like `:"Elixir.Hello"`.)
+
+### Inside the `.beam`: Chunks
+
+A `.beam` file is a container of named chunks — and `beam_lib` opens it
+from either language. From an Erlang shell:
+
+```erlang
+1> beam_lib:chunks("Elixir.Hello.beam", []).
+{ok,{'Elixir.Hello',
+     [{'Attr',...},{'AtU8',...},{'CInf',...},{'Dbgi',...},
+      {'ExpT',...},{'ImpT',...},{'Line',...},{'LocT',...},
+      {'LitT',...},{'StrT',...}]}}
+2> {ok, {_, [{exports, Exports}]}} =
+     beam_lib:chunks("Elixir.Hello.beam", [exports]),
+   lists:member({add, 2}, Exports).
+true
+```
+
+Chunks worth knowing by name:
+
+| Chunk | Content |
+|-------|---------|
+| `Dbgi` / `abstract_code` | debug info — reconstructable abstract format |
+| `CInf` (`compile_info`) | compiler version, options, source path, timestamp |
+| `ExpT` (`exports`) | the interface Erlang tooling dispatches on |
+
+Ask for `abstract_code` and you get the **expanded** program: macros from
+Ch 06 are gone by now, and types were checked around Ch 07's stage. The
+forms come back as Erlang `erl_parse` trees, because at that point the
+code *is* Erlang-shaped.
+
+## 8.2 `.ex` vs `.exs`
+
+| Extension | Purpose | Execution |
+|-----------|---------|-----------|
+| `.ex` | Application code | Compiled to `.beam` by `mix compile` |
+| `.exs` | Scripts, tests, config | Interpreted AST directly (no bytecode written) |
+
+Roughly analogous to compiled modules vs escripts. Tests (`test/**/*_test.exs`)
+and config files stay `.exs`; everything shipped stays `.ex`.
+
+When you bypass Mix, `elixirc` takes the same options the compiler exposes
+through `mix compile`:
+
+```bash
+$ elixirc --warnings-as-errors --no-docs -o ebin lib/hello.ex
+$ ls ebin
+Elixir.Hello.beam
+```
+
+Useful flags: `--docs`/`--no-docs` (embed the documentation chunk),
+`--debug-info`/`--no-debug-info` (embed what `abstract_code`
+reconstruction needs — keep it on unless deliberately stripping), and
+`--warnings-as-errors` for CI parity with Ch 07's workflow.
+
+## 8.3 What Is Identical at Runtime
+
+Nothing below the language layer changed:
+
+- **Preemptive scheduling** — reductions-based, per process
+- **Per-process heaps & GC** — no stop-the-world pauses
+- **Distribution** — same EPMD/Dist protocol; nodes cluster identically
+- **OTP behaviours** — GenServer/supervisor semantics byte-for-byte
+- **Hot code loading** — two-version module model intact
+
+Mental model:
+
+```mermaid
+flowchart TD
+    EX["Elixir"] --> CM["compiled modules"]
+    CM --> BEAM["BEAM"]
+    BEAM --> OTP["OTP runtime"]
+    OTP --> R["processes · schedulers ·<br/>supervision · distribution"]
+```
+
+### Code Loading: Two Versions, Same Rules
+
+Modules load **interactively** (on demand from the code path — your dev
+shell) or **embedded** (everything up front at boot — what releases use;
+Ch 09's `RELEASE_MODE` flips it). Either way the two-version model holds:
+each module has at most a *current* and an *old* incarnation. Redefine a
+module and the new code becomes current immediately, while any process
+still executing the old incarnation keeps running it until
+`:code.purge/1` retires that copy:
+
+```elixir
+iex> defmodule Hello, do: (def v, do: :first)
+iex> Code.compiler_options(ignore_module_conflict: true)
+iex> defmodule Hello, do: (def v, do: :second)
+iex> Hello.v()
+:second
+```
+
+Same machinery an Erlang hot upgrade lives inside — `l(Hello)` performs
+the redefine-and-purge dance from an Erlang shell — reached here through
+`defmodule` re-evaluation. Ch 09 §9.8 shows processes being walked across
+versions deliberately, `code_change` and all.
+
+## 8.4 Where Kernel Meets `:erlang` (BIF Inlining)
+
+Many Kernel functions are **inlined by the compiler into their Erlang
+counterparts** in the `:erlang` module — the BIFs you already know. Capture a
+guard and you can see it directly:
+
+```elixir
+iex> &Kernel.is_atom/1
+&:erlang.is_atom/1
+
+iex> &Kernel.byte_size/1
+&:erlang.byte_size/1
+```
+
+This is why guards are cheap, why they're allowed in match contexts, and why
+`Kernel`'s docs mark functions "inlined by the compiler." The same applies to
+operators: `+`, `<`, `==` compile to `:erlang` arithmetic and comparison.
+
+One asymmetry to respect: **special forms** (`defmodule`, `def`, `quote`,
+`case`, `=`, `<<>>`, ...) live in `Kernel.SpecialForms` — they're always
+imported and *cannot be excluded or overridden*. They aren't functions at
+all; they're the language's irreducible core, handled directly by the
+compiler.
+
+## 8.5 Key Takeaway
+
+> **Elixir changes the programming experience more than it changes the
+> runtime model.**
+
+That is why migration cost stays low: your operational knowledge — observer,
+crash dumps, `:sys.get_state`, distribution debugging — applies unchanged.
+And when you later attach native runtimes (Part IV: XLA, MLX, llama.cpp),
+they slot in beside the BEAM through Ports/NIFs, exactly as they would from
+Erlang.
+
+## Explore More
+
+- [Compilation model notes](https://hexdocs.pm/elixir/syntax-reference.html#the-abstract-format) —
+  the abstract format your code becomes after parsing
+- [`Code` module](https://hexdocs.pm/elixir/Code.html) — `compile_string`,
+  `quoted_to_algebra`; program the compiler yourself for a day
+- [BEAM module docs (`:code`, `:compile`)](https://www.erlang.org/doc/apps/compiler) —
+  the Erlang-side view of the same pipeline
+- Exercise idea: compile a tiny `.ex` by hand with
+  `elixirc`, then inspect the `.beam` with
+  `beam_lib:chunks("Elixir.Hello.beam", [abstract_code])` from an Erlang shell
+
+## Checkpoint
+
+1. Where do macros sit relative to type checking?
+2. Which extension would you give a one-off ops script? A library module?
+3. How can an Erlang shell call your Elixir module?
+
+<details><summary>Answers</summary>
+
+1. Macros expand after parsing; type checking operates on expanded forms
+   (Ch 07 diagnostics reference expanded call sites).
+2. Script: `.exs`. Library module: `.ex`.
+3. Add its `_build/<env>/lib/*/ebin` to the path and call
+   `:"Elixir.MyModule".fun(args)` — or just `MyModule:fun(args)` once the
+   alias atom resolves.
+</details>
+
+**Next:** [Chapter 9 — Mix, Releases & Running OTP Apps](09-mix-releases-and-running-otp-apps.md)

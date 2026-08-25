@@ -1,0 +1,304 @@
+# Chapter 23 — The Migration Roadmap
+
+An 8-week, step-by-step plan from "I know Erlang" to "I ship in the Elixir
+ecosystem." Each phase has concrete actions, artifacts, and an exit checklist.
+Adjust the pace — keep the order.
+
+## Phase 0 — Environment (Day 1)
+
+**Do:**
+
+1. Install Elixir via your version manager (mise/asdf): target **Elixir
+   1.20.x** (gradual typing, Ch 07) on a current OTP release. The minimum for
+   this book is OTP 26+, but new projects should start on the latest stable
+   line (OTP 28/29 as of writing) — check erlang.org and the Elixir
+   "Compatibility and deprecations" page for the pairing.
+2. Install Livebook: `brew install livebook` (or
+   `mix escript.install hex livebook`).
+3. Clone this repo; run `livebook server` and open
+   `livebooks/elixir_ecosystem.livemd` as the visual companion to Parts I–III.
+
+**Exit when:** `elixir --version` shows 1.20+ on your chosen OTP, Livebook opens.
+
+### Verify Before You Trust
+
+```bash
+elixir --version
+#=> Erlang/OTP 28 [erts-…] … [64-bit] …
+#=> Elixir 1.20.x (compiled with Erlang/OTP 28)
+```
+
+Pin the *pair*, not just the Elixir version — most first-day failures are
+an Elixir binary compiled against a different OTP than the one on `$PATH`.
+
+## Phase 1 — Syntax (Week 1)
+
+**Goal:** read Elixir as fast as you read Erlang.
+
+1. Work through Ch 02 tables; translate one of your own `.erl` modules by hand.
+2. Drill the differences: strings-are-binaries, `fn` vs `fun`, `@attr` vs
+   `-define`, structs vs records.
+3. Practice pipes until nested calls feel wrong: rewrite three list pipelines
+   with `|>` + `Enum`.
+
+**Exit checklist:**
+
+- [ ] Translated module compiles under `mix compile`
+- [ ] Can pattern-match a struct in a function head
+- [ ] Know when `"abc"` is a binary vs `'abc'` a charlist
+
+### The Translation Drill, Side by Side
+
+Pick a module you know cold — translation exposes the real differences:
+
+```erlang
+%% totals.erl
+total([]) -> 0;
+total([{_, Price} | Rest]) -> Price + total(Rest).
+```
+
+```elixir
+defmodule Totals do
+  def total([]), do: 0
+  def total([{_, price} | rest]), do: price + total(rest)
+end
+```
+
+Identical shape. Then rewrite it as `Enum.reduce/3` and notice the
+recursive clause pair *was* the reduce all along — that click is Week 1's
+real goal.
+
+## Phase 2 — Tooling (Week 2)
+
+**Goal:** Mix replaces rebar3 muscle memory (Ch 03).
+
+1. `mix new drill --sup`; add a GenServer child; write ExUnit tests.
+2. Add a Hex dep, call an Erlang module (`:lists`, `:ets`) from Elixir code.
+3. Run `mix format`, `mix docs` (add ex_doc), build `mix release` (Ch 09).
+4. Turn on the type checker: read every warning from `mix compile`
+   (`examples/gradual_example/` is the sandbox).
+
+**Exit checklist:**
+
+- [ ] Supervised app with tests passes `mix test`
+- [ ] Release boots: `_build/prod/rel/drill/bin/drill start`
+- [ ] Fixed at least two gradual-typing warnings
+
+### Read the Build Like a Profiler
+
+```bash
+mix xref graph --label compile-connected
+#=> every edge here recompiles downstream files — keep this list short
+
+mix test --cover
+#=> per-module coverage %; track the trend across phases, not the absolute
+```
+
+Compile-time coupling is Erlang's `xref` habit wearing Elixir clothes —
+same disease, better tooling.
+
+## Phase 3 — Idioms & Polymorphism (Week 3)
+
+**Goal:** write code that looks native (Ch 04–05).
+
+1. Convert an eager pipeline over large data to `Stream`; measure memory.
+2. Write one behaviour (with `@impl`) and one protocol with two `defimpl`s.
+3. Read a small library's source starting from its `__using__` macro (Ch 06).
+
+**Exit checklist:**
+
+- [ ] Can explain protocol-vs-behaviour choice in one sentence
+- [ ] Comfortable reading macro-generated Phoenix/Ecto code without panic
+
+## Phase 4 — Web (Weeks 4)
+
+**Goal:** ship a real-time feature (Ch 10).
+
+1. `mix phx.new realtime_demo --live`; walk the generated supervision tree in
+   Observer — recognize everything.
+2. Build a LiveView counter/chat; add PubSub broadcast; open two tabs.
+3. Persist something with Ecto (schema → changeset → migration → query).
+4. Add an Oban worker that writes summaries of stored rows.
+
+**Exit checklist:**
+
+- [ ] Two-browser-tab real-time update working
+- [ ] One DB-backed feature end-to-end (changeset validated)
+- [ ] One background job retried on forced failure
+
+## Phase 5 — AI on the BEAM (Weeks 5–6)
+
+**Goal:** hands-on Numerical Elixir (Part IV).
+
+Run the notebooks in order, evaluating every cell:
+
+| Order | Notebook | Focus |
+|-------|----------|-------|
+| 1 | `livebooks/nx_examples.livemd` | tensors, defn, backends, Scholar |
+| 2 | `livebooks/axon_examples.livemd` | MNIST MLP → custom grad loop → CNN |
+| 3 | `livebooks/bumblebee_examples.livemd` | HF models: text/vision/embeddings |
+
+Then productionize:
+
+1. Run `examples/mnist_phoenix`: `mix setup && mix mnist.train && mix phx.server`.
+2. Read its four ML modules against Ch 20 (Model/Persistence/Serving/ServingManager).
+3. Modify one thing: batch size, backend, or add a probabilities endpoint.
+
+Backend selection reminder (Ch 17): EXLA everywhere for Bumblebee; EMLX only
+for plain Nx on Apple Silicon; BinaryBackend for CI/debugging.
+
+**Exit checklist:**
+
+- [ ] MNIST notebook trains to >95% test accuracy locally
+- [ ] mnist_phoenix serves predictions from the drawn canvas
+- [ ] Can articulate what `Nx.Defn.grad` returns for a map container
+
+## Phase 6 — Specialize (Weeks 7–8)
+
+Pick ONE lane and go deep:
+
+- **Edge**: `mix nerves.new blinky`, burn to a Pi; wire one Circuits peripheral
+  (Ch 15). Stretch: AtomVM on an ESP32.
+- **Agents/RAG**: extend Ch 21's RAGPipeline with pgvector + Ollama adapter;
+  stream answers through a LiveView.
+- **Data platform**: Broadway pipeline from a queue into Ecto + Explorer
+  analytics in Livebook (Operate mode attached to it).
+
+**Exit artifact:** one deployed/demo-able project in your lane using ≥2
+ecosystem libraries.
+
+### Milestone Exit Criteria, Measured
+
+Each checkpoint is observable — collect the evidence, don't self-certify:
+
+| Week | Milestone | Measurable exit |
+|------|-----------|-----------------|
+| 1 | Syntax | translated module compiles clean; 3 pipelines on `\|>` |
+| 2 | Tooling | `mix test` green, release boots, zero type warnings |
+| 3 | Idioms | Stream memory numbers recorded; behaviour + protocol merged |
+| 4 | Web | two-tab update < 100 ms locally; forced job retry observed |
+| 5–6 | Numerical | MNIST > 95%; serving p95 latency logged |
+| 7–8 | Lane | demo URL reachable; README reproduces it from a fresh clone |
+
+### Rolling Out to a Team
+
+- **Pairing rotation:** every Erlang developer pairs a week on the new
+  Elixir service, then rotates — knowledge spreads, nobody becomes the
+  single translator.
+- **Review guidelines:** `mix format --check-formatted` and Credo gate CI;
+  `@impl` mandatory on behaviour callbacks; macro-containing PRs need a
+  written justification (see the pitfalls table below).
+- **Style adoption order:** formatter first, pipes/naming second,
+  behaviours/protocols third, macros last — the same order as the pitfalls
+  table. Adopting style bottom-up beats debating it.
+
+## Common Pitfalls for Erlang Developers
+
+| Pitfall | Fix |
+|---------|-----|
+| Treating `"str"` as charlist | Strings are binaries; charlists are `'str'` or `~c"str"` |
+| Expecting `10 / 4` to be integer division | `/` always returns floats; use `div/2`, `rem/2` (Ch 02) |
+| Using `=` where you mean exact equality | `==` is numeric-loose; `===` is the match-exact one (`1 === 1.0` is false) |
+| Fighting the pipe style | Data-last argument order enables `\|>`; adopt it |
+| Writing macros early | Functions + behaviours cover 95%; macros are last resort |
+| Skipping `mix format` | It's canonical; enable in CI |
+| Reaching for Redis for queues/jobs | Postgres-backed Oban usually suffices |
+| Double-encoding JSON with Req | Pass maps to `json:`; don't pre-call `Jason.encode!` (Ch 21) |
+| Assuming `unless` is fine | Deprecated — prefer `if not` / explicit `case` |
+| Using EMLX for Bumblebee notebooks | EXLA required today (Ch 17) |
+| Expecting ORM-style implicitness | Ecto changesets are explicit by design |
+
+### Migration Risk Register
+
+Project-level risks, distinct from the language pitfalls above:
+
+| Risk | Likelihood | Mitigation |
+|------|------------|------------|
+| False confidence from easy syntax | High | pair reviews month 1; strict Credo |
+| Split-brain conventions | Medium | one formatter-enforced style guide, day 1 |
+| OTP mistranslation | Medium | behaviour-callback checklist in review |
+| Dependency drift | Medium | pinned `mix.lock`; monthly `mix hex.outdated` |
+| Perf surprises on hot paths | Low–Med | benchmark before porting |
+| Onboarding ramp | Medium | this roadmap *is* the onboarding plan |
+
+### Tracking Migration Health
+
+Pick three numbers; review them weekly like uptime:
+
+| Signal | Source | Healthy trend |
+|--------|--------|---------------|
+| Compile-time coupling | `mix xref graph --label compile-connected` | shrinking |
+| Test coverage | `mix test --cover` | rising per ported module |
+| Incident attribution | alert → process via Observer/`:sys`/recon | falling |
+
+### Rollback Strategy Per Phase
+
+Decide the undo before each step, not during the incident:
+
+| Phase | Rollback move |
+|-------|----------------|
+| Syntax drills | branches only — discard; nothing shipped |
+| Tooling | revert `mix.lock`; release dirs are immutable |
+| Web features | feature-flag the route; `mix ecto.rollback` for migrations |
+| Background jobs | Oban: pause queues, drain, flip workers off |
+| Prod cutover | blue-green: old node stays in the cluster one full cycle |
+
+Rule of thumb: never migrate data you cannot unmigrate, and ship dark
+(wired but disabled) before cutting traffic.
+
+## Resources
+
+**Books / docs**
+
+- Machine Learning in Elixir — Sean Moriarity (PragProg)
+- hexdocs: [nx](https://hexdocs.pm/nx/) · [axon](https://hexdocs.pm/axon/) ·
+  [bumblebee](https://hexdocs.pm/bumblebee/) · [scholar](https://hexdocs.pm/scholar/) ·
+  [polaris](https://hexdocs.pm/polaris/) · [phoenix](https://hexdocs.pm/phoenix/)
+- Nx backends guide: hexdocs.pm/nx/backends.html
+
+**Community / browsing**
+
+- ElixirForum (phoenix & nx subforums)
+- Hugging Face models tagged Bumblebee:
+  huggingface.co/models?library=bumblebee
+- Livebook examples: github.com/livebook-dev/livebook/tree/main/examples
+
+**In this repo**
+
+- `livebooks/*.livemd` — companions for every Part
+- `examples/gradual_example/` — Ch 07 sandbox
+- `examples/mnist_phoenix/` — Ch 20 case study
+
+## The Final Message
+
+> **Erlang gave us a runtime for building reliable concurrent systems.**
+>
+> **Elixir is building an ecosystem that takes those ideas into web,
+> real-time, edge, mobile and AI.**
+
+You don't need to leave Erlang behind. You already know the hardest part:
+BEAM + OTP. Elixir gives you more places to apply it.
+
+The strongest career story is not "learn another language." It is:
+
+> **Become an orchestrator** — build things for yourself first; opportunity
+> and career follow.
+
+```mermaid
+flowchart TD
+    OTP["OTP
+what you know"] --> EX["Elixir
+types · tooling · macros · composition"]
+    EX --> WEB["Phoenix / LiveView ↔ Data
+web · Ecto/Ash"]
+    WEB --> AIm["AI/ML
+Nx · EXLA · EMLX · Axon · Bumblebee"]
+    AIm --> EDGE["IoT / Edge / Mobile
+Nerves · AtomVM · Mob/Dala"]
+    EDGE --> EI["Edge Intelligence
+local inference/training"]
+```
+
+---
+
+*[Back to table of contents](../README.md)*

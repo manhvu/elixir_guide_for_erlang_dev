@@ -1,0 +1,489 @@
+# Chapter 18 — Training Models with Axon
+
+Axon builds neural networks as composable `Nx.Defn` functions. **Models are
+data — an init function plus a predict function — not mutable objects.**
+
+```elixir
+# Model = {init_fn, predict_fn}
+{init_fn, predict_fn} = Axon.build(model, compiler: EXLA)
+```
+
+```mermaid
+flowchart LR
+    SPEC["Axon model spec<br/>(composable data)"] --> BUILD["Axon.build"]
+    BUILD --> INIT["init_fn<br/>shape → params"]
+    BUILD --> PRED["predict_fn<br/>params + input → output"]
+    INIT --> LOOP["Axon.Loop.trainer<br/>grad → optimizer step\lper batch · per epoch\l"]
+    PRED --> LOOP
+    LOOP --> STATE["trained_state<br/>params + optimizer_state"]
+    STATE -->|"resume anytime"| LOOP
+    PRED --> EVAL["Axon.Loop.evaluator<br/>no gradients"]
+```
+
+If you've written `gen_server` state loops, this shape is familiar: pure
+functions threaded through an explicit state value — no hidden training
+session object, no side effects between steps.
+
+Companion notebook: `livebooks/axon_examples.livemd`.
+
+## 18.1 MNIST End-to-End (The Canonical Walkthrough)
+
+### Step 1 — Data
+
+```elixir
+Nx.default_backend(EXLA.Backend)
+
+{images, labels} = Scidata.MNIST.download()   # 60k 28x28 grayscale digits
+{image_data, image_type, _shape} = images
+{label_data, label_type, label_shape} = labels
+
+images =
+  image_data
+  |> Nx.from_binary(image_type)
+  |> Nx.divide(255)                 # normalize to [0,1]
+  |> Nx.reshape({60000, 784})       # flatten 28x28 → 784
+
+labels =                             # one-hot: {60000, 10}
+  label_data
+  |> Nx.from_binary(label_type)
+  |> Nx.reshape(label_shape)
+  |> Nx.new_axis(-1)
+  |> Nx.equal(Nx.iota({1, 10}))
+```
+
+Why each step matters:
+
+- `Nx.from_binary/2` turns raw bytes into a typed tensor.
+- `/255` normalization helps gradient descent converge.
+- One-hot via `Nx.equal(Nx.new_axis(labels, -1), Nx.iota({1, 10}))` — a
+  broadcast comparison producing `{60000, 10}` of `0.0/1.0`.
+
+Scidata deserves a nod for Erlang veterans: it downloads, verifies, and
+decodes the dataset into raw binaries — the "fetch bytes, parse once, share
+everywhere" pattern as `file:read_file` plus a cached table, except the
+cache is the tensor itself. Normalization is not cosmetic: inputs in `[0, 1]`
+keep gradients well-scaled; raw 0–255 magnitudes make SGD oscillate before
+it learns anything.
+
+### Step 2 — Split & batch lazily
+
+```elixir
+train_images = Nx.slice_along_axis(images, 0, 50_000)
+train_labels = Nx.slice_along_axis(labels, 0, 50_000)
+
+test_images = Nx.slice_along_axis(images, 50_000, 10_000)
+test_labels = Nx.slice_along_axis(labels, 50_000, 10_000)
+
+batch_size = 64
+
+train_data =
+  train_images
+  |> Nx.to_batched(batch_size)                    # lazy Stream of batches
+  |> Stream.zip(Nx.to_batched(train_labels, batch_size))
+
+test_data =
+  test_images
+  |> Nx.to_batched(batch_size)
+  |> Stream.zip(Nx.to_batched(test_labels, batch_size))
+```
+
+`Stream.zip` yields `{image_batch, label_batch}` tuples; only one batch is in
+memory at a time.
+
+Peek at the mechanics, because they shape everything downstream:
+`Nx.to_batched/2` pads a trailing partial batch up to full size by default
+(`discard: true` drops it instead). Constant shapes mean the kernel compiled
+for batch one serves every batch — zero mid-training recompiles. Peak
+activation memory is `batch_size × 784 × 4` bytes, not dataset-sized; the
+lazy stream is the whole reason.
+
+### Step 3 — Model
+
+```elixir
+mnist_model =
+  Axon.input("input", shape: {nil, 784})   # nil = dynamic batch dim
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dropout(rate: 0.2)
+  |> Axon.dense(64, activation: :relu)
+  |> Axon.dropout(rate: 0.2)
+  |> Axon.dense(10, activation: :softmax)
+
+template = Nx.template({1, 784}, :f32)
+Axon.Display.as_graph(mnist_model, template)   # Mermaid graph in Livebook
+```
+
+| Layer | Purpose |
+|-------|---------|
+| `Axon.input/2` | Input spec with dynamic batch |
+| `Axon.dense/3` | `activation(x @ W + b)` |
+| `Axon.dropout/2` | Regularization during training |
+
+Parameter counting is a useful literacy exercise — multiply connected dims,
+add biases:
+
+```text
+dense 784→128:  784 × 128 + 128 = 100,480
+dense 128→64:   128 ×  64 +  64 =   8,256
+dense 64→10:     64 ×  10 +  10 =     650
+                                --------
+total                           109,386
+```
+
+Roughly 109k trainable floats ≈ 437KB in f32 — small enough to train on a
+laptop CPU, which is why MNIST remains the canonical first run. Dropout
+zeroes a random fraction (`rate`) of activations per training step — noise
+that discourages co-adaptation — and disables itself at inference time.
+
+### Step 4 — Train & evaluate with `Axon.Loop`
+
+```elixir
+trained_state =
+  mnist_model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, :sgd)
+  |> Axon.Loop.metric(:accuracy)
+  |> Axon.Loop.run(train_data, %{}, epochs: 10, compiler: EXLA)
+
+mnist_model
+|> Axon.Loop.evaluator()          # no gradients, no optimizer state
+|> Axon.Loop.metric(:accuracy)
+|> Axon.Loop.run(test_data, trained_state, compiler: EXLA)
+```
+
+The builder pipeline reads top-down, and each stage is just data:
+
+1. `trainer/3` fixes loss + optimizer and installs the gradient step.
+2. `metric/3` accumulates named statistics per iteration.
+3. `run/4` drives the loop: batch → forward → grad → update → report.
+
+Nothing hides in macro magic — the loop is a reduction over your stream
+with a state struct threaded through. That is why you can inject callbacks
+anywhere (§18.5) or abandon it for §18.2's manual version.
+
+`trained_state` carries `params` + `optimizer_state` — pass it back into
+`run/4` to resume training later.
+
+Optimizers beyond SGD come from Polaris:
+`Polaris.Optimizers.adam(learning_rate: 0.001)`.
+
+Defaults before dogma:
+
+| Problem shape | Loss | Optimizer starting point |
+|---------------|------|--------------------------|
+| Multi-class classification | categorical cross entropy | Adam @ 1e-3 |
+| Binary / sigmoid output | binary cross entropy | SGD + momentum @ 1e-2 |
+| Regression | mean squared error | Adam @ 1e-3 |
+| Fine-tuning pre-trained | task loss | AdamW @ 1e-5–1e-4 |
+
+Adam converges with little tuning; SGD rewards schedules and momentum with
+slightly better generalization. On MNIST-scale problems either clears 95%
+quickly — the engineering margin lives in data handling, metrics, and
+serving (Ch 20), not in optimizer micro-choice.
+
+### Step 5 — Single-image inference
+
+```elixir
+{_, predict_fn} = Axon.build(mnist_model, compiler: EXLA)
+
+{test_batch, _} = Enum.at(test_data, 0)
+test_image = Nx.slice_along_axis(test_batch, 0, 1)    # keep batch dim {1, 784}
+
+test_image
+|> then(&predict_fn.(trained_state, &1))
+|> Nx.argmax()
+#=> 7 (predicted digit)
+```
+
+Models always expect batched input — slice keeps the `{1, ...}` dimension.
+
+## 18.2 Custom Training Loop With `defn + grad`
+
+When you need non-standard losses or full control over the update:
+
+```elixir
+defmodule CustomTrainer do
+  import Nx.Defn
+
+  defn train_step(x, y, w, b, lr) do
+    {w, b} =
+      grad({w, b}, fn {w, b} ->
+        y_pred = Nx.dot(x, w) + b
+        Nx.mean(Nx.pow(y_pred - y, 2))
+      end)
+      |> then(fn {grad_w, grad_b} -> {w - lr * grad_w, b - lr * grad_b} end)
+
+    {w, b}
+  end
+end
+
+key = Nx.Random.key(42)
+{x, key} = Nx.Random.normal(key, 0.0, 1.0, shape: {128, 3})
+{y, _key} = Nx.Random.normal(key, 0.0, 1.0, shape: {128})
+
+w = Nx.broadcast(0.0, {3})
+b = Nx.tensor(0.0)
+lr = Nx.tensor(0.01)
+
+for _epoch <- 1..100 do
+  {w, b} = CustomTrainer.train_step(x, y, w, b, lr)
+end
+```
+
+Three details repay attention. The update is **pure**: parameters in, new
+parameters out — the `for` rebinds, nothing mutates. The learning rate is a
+**tensor**, not a float, so it joins the compiled graph instead of forcing
+a host round-trip per step. And the whole step compiles as **one kernel
+chain**: gradient, scale, and subtract fuse under EXLA exactly as written.
+
+When to use which:
+
+- `Axon.Loop` → standard supervised learning (batching, metrics, callbacks)
+- `defn + grad` → custom losses, gradient surgery, RL, research experiments
+
+## 18.3 CNNs for Spatial Data
+
+```elixir
+cnn_model =
+  Axon.input("images", shape: {nil, 28, 28, 1})
+  |> Axon.conv(32, kernel_size: {3, 3}, activation: :relu)
+  |> Axon.max_pool(kernel_size: {2, 2})
+  |> Axon.conv(64, kernel_size: {3, 3}, activation: :relu)
+  |> Axon.max_pool(kernel_size: {2, 2})
+  |> Axon.flatten()
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dropout(rate: 0.5)
+  |> Axon.dense(10, activation: :softmax)
+```
+
+Shape flow (NHWC):
+
+| Layer | In | Out |
+|-------|----|-----|
+| input | {? ,28,28,1} | same |
+| conv 32×3×3 (valid pad) | {? ,28,28,1} | {? ,26,26,32} |
+| max_pool 2×2 | {? ,26,26,32} | {? ,13,13,32} |
+| conv 64×3×3 | {? ,13,13,32} | {? ,11,11,64} |
+| max_pool 2×2 | {? ,11,11,64} | {? ,5,5,64} |
+| flatten | {? ,5,5,64} | {? ,1600} |
+| dense 128 / dropout / dense 10 | {? ,1600} | {? ,10} |
+
+Reshape flat data first: `Nx.reshape(train_images, {50000, 28, 28, 1})`.
+Train exactly as in Step 4 with the reshaped data.
+
+Two rules regenerate the whole shape table: **valid convolution subtracts
+`kernel − 1`** from each spatial dim (28 → 26, 13 → 11), and **pooling
+floors a division by the stride** (26 → 13, 11 → 5). Channel count moves
+only where `conv` declares it. Walk any architecture through those numbers
+before compiling — shape errors surface at trace time, and reading such
+tables fluently turns cryptic messages into ten-second fixes.
+
+Why convolutions beat dense on images: flattening destroys locality,
+forcing a dense layer to relearn that neighboring pixels correlate.
+Convolutions hard-code local receptive fields with few weights
+(3×3×channels) and pool for shift tolerance — one function applied across
+positions, the same reuse-over-copy instinct as good Erlang.
+
+## 18.4 Transfer Learning With Bumblebee Weights
+
+```elixir
+num_classes = 2
+
+# 1. Load spec with a classification head, set your label count
+{:ok, spec} =
+  Bumblebee.load_spec({:hf, "google/vit-base-patch16-224"},
+    architecture: :for_image_classification
+  )
+
+spec = Bumblebee.configure(spec, num_labels: num_classes, id_to_label: %{})
+
+# 2. Load pre-trained weights; head is freshly initialized
+{:ok, model_info} =
+  Bumblebee.load_model({:hf, "google/vit-base-patch16-224"}, spec: spec)
+
+%{model: vit_model, params: params} = model_info
+
+# 3. Extract logits output
+logits_model = Axon.nx(vit_model, & &1.logits)
+
+# 4. Train with Axon.Loop
+loss = &Axon.Losses.categorical_cross_entropy(&1, &2,
+  reduction: :mean, from_logits: true, sparse: true)
+
+optimizer = Polaris.Optimizers.adam(learning_rate: 5.0e-5)
+
+loop =
+  logits_model
+  |> Axon.Loop.trainer(loss, optimizer, log: 1)
+  |> Axon.Loop.metric(:accuracy)
+
+# Axon.Loop.run(loop, train_data, params, epochs: 3, compiler: EXLA, strict?: false)
+```
+
+Backbone stays pre-trained; only the new head learns — the standard
+fine-tuning entry point.
+
+Fine-tune in phases: a freshly initialized head emits large gradients that
+would wreck pre-trained backbone weights on contact.
+
+1. **Warm up the head.** Train a few epochs with the backbone effectively
+   frozen — a tiny learning rate on the whole state, or per-parameter
+   updates that skip backbone tensors.
+2. **Unfreeze gently.** Continue full-state training at a much lower rate
+   (1e-5 territory) so pre-trained representations drift, not jump.
+
+Head-only training solves most adaptation tasks; escalate to phase two only
+when validation accuracy plateaus below target. Every epoch spent relearning
+general features is an epoch wasted.
+
+## 18.5 Watching Training: Metrics History
+
+```elixir
+alias VegaLite, as: Vl
+{:ok, history_agent} = Agent.start_link(fn -> [] end)
+
+trained_state =
+  mnist_model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, :sgd)
+  |> Axon.Loop.metric(:accuracy)
+  |> Axon.Loop.handle_event(:iteration_completed, fn state ->
+    Agent.update(history_agent, &[state.metrics | &1])
+    {:continue, state}
+  end)
+  |> Axon.Loop.run(train_data, %{}, epochs: 10)
+
+history = Agent.get(history_agent, & &1) |> Enum.reverse()
+```
+
+Plot with VegaLite's fold trick (wide → long format):
+
+```elixir
+Vl.new(title: "Training Metrics", width: 600, height: 300)
+|> Vl.data_from_values(epoch: 1..10, loss: losses, accuracy: accuracies)
+|> Vl.transform(fold: ["loss", "accuracy"], as: ["metric", "value"])
+|> Vl.mark(:line, point: true)
+|> Vl.encode_field(:x, "epoch", type: :quantitative)
+|> Vl.encode_field(:y, "value", type: :quantitative)
+|> Vl.encode_field(:color, "metric", type: :nominal)
+```
+
+### Overfitting: Signs and Remedies
+
+Train accuracy climbing while test accuracy stalls or falls is the
+signature of memorization. Remedies, ordered by usual payoff: more or more
+diverse data, then regularization (dropout, weight decay), then a smaller
+model, then stopping earlier. Read the plotted gap: widening means
+memorizing; both curves low means underfitting — the answer there is
+capacity or training time, not regularization.
+
+### Validation Split and Early Stopping
+
+`Axon.Loop.validate/3` evaluates the model on held-out data after each
+epoch, emitting `validation_*` metrics:
+
+```elixir
+{:ok, best} = Agent.start_link(fn -> %{loss: :infinity, epoch: 0} end)
+
+trained_state =
+  mnist_model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, :sgd)
+  |> Axon.Loop.metric(:accuracy)
+  |> Axon.Loop.validate(mnist_model, val_data)
+  |> Axon.Loop.handle_event(:epoch_completed, fn state ->
+    val_loss = state.metrics["validation_loss"]
+
+    if val_loss < Agent.get(best, & &1.loss) do
+      Agent.update(best, fn _ -> %{loss: val_loss, epoch: state.epoch} end)
+      persist_checkpoint(state)   # your save call — see §18.7
+    end
+
+    {:continue, state}
+  end)
+  |> Axon.Loop.run(train_data, %{}, epochs: 30)
+```
+
+Keep the best-seen `ModelState` (not merely its loss) and restore it after
+the run — late epochs often regress past the optimum. For a hard stop,
+return `{:halt, state}` from the callback once patience runs out.
+
+## 18.6 Custom Layers
+
+```elixir
+gelu_plus_act = fn x, _key -> Axon.Activations.gelu(x) end
+
+dense_with_bias = fn x, w, b, _key -> Nx.add(Nx.dot(x, w), b) end
+
+input = Axon.input("input", shape: {nil, 128})
+w = Axon.param("w", {128, 64}, initializer: :glorot_uniform)
+b = Axon.param("b", {64})
+
+model =
+  input
+  |> then(&Axon.layer(gelu_plus_act, [&1]))           # input only
+  |> then(&Axon.layer(dense_with_bias, [&1, w, b]))   # input + params
+  |> Axon.dense(10, activation: :softmax)
+```
+
+Rules: layer functions receive inputs plus a trailing random `key`;
+`Axon.param/2` declares learnable parameters (initializers: `:glorot_uniform`,
+`:he_normal`, `:zeros`, ...). Use for novel activations, attention variants,
+or wrapping raw Nx ops.
+
+## 18.7 Saving and Loading Trained Models
+
+An `Axon.ModelState` is tensors plus the model spec, so persistence reduces
+to serialization. The BEAM-native shortcut:
+
+```elixir
+# save — copy tensors to BinaryBackend first (Nx.backend_copy), then:
+File.write!("mnist_state.term", :erlang.term_to_binary(trained_state))
+
+# load
+restored =
+  "mnist_state.term"
+  |> File.read!()
+  |> :erlang.binary_to_term()
+```
+
+Caveats separating toys from production:
+
+- Tensor *payloads* survive `term_to_binary` as plain binaries (stable
+  across OTP releases), but treat the wrapper as a BEAM-internal format.
+- EXLA-backed tensors do not serialize meaningfully — copy to
+  `Nx.BinaryBackend` before saving. Ch 20's `ML.Persistence` goes further
+  with explicit type+shape encoding so loads are backend-agnostic.
+- Store the model spec alongside the parameters; parameters without their
+  graph are opaque bytes. The repo's mix tasks pair `priv/models/` blobs
+  with JSON metadata (`saved_at`) for this reason.
+
+For cross-language interop, export raw tensors (`Nx.to_binary/1` per
+parameter plus a manifest) rather than hoping for framework-level formats.
+
+## Explore More
+
+- [Axon docs](https://hexdocs.pm/axon/) — the API reference is unusually
+  readable; each layer doc shows its shape math
+- [Polaris](https://hexdocs.pm/polaris/) — the optimizer library (Adam,
+  AdamW, schedulers, gradient clipping)
+- [Machine Learning in Elixir](https://pragprog.com/titles/smelixir/machine-learning-in-elixir/)
+  (Moriarity) — chapters 4–7 cover this chapter's material in book depth
+- `livebooks/axon_examples.livemd` in this repo — MLP → custom grad loop →
+  CNN, all runnable
+- Exercise idea: train §18.1's MLP to >95%, then retrain with dropout
+  removed and compare test accuracy — regularization you can measure
+
+## Checkpoint
+
+1. What two functions does `Axon.build/2` return?
+2. Why keep the batch dimension when predicting on one image?
+3. Where does the classification head's initial weight come from in transfer
+   learning?
+
+<details><summary>Answers</summary>
+
+1. `{init_fn, predict_fn}` — parameter initialization and pure forward pass.
+2. Compiled graphs are shape-specialized for batched inputs; `{1, 784}`
+   preserves the expected rank.
+3. It doesn't — it is randomly initialized (`spec:` load keeps only backbone
+   weights); you train it on your labels.
+</details>
+
+**Next:** [Chapter 19 — Bumblebee: Pre-trained Models](19-bumblebee-pretrained-models.md)

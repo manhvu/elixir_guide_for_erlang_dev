@@ -1,0 +1,336 @@
+# Chapter 20 — Production Inference: Nx.Serving
+
+`Nx.Serving` provides batched, concurrent inference — and it is a plain OTP
+process tree, so everything you know about supervision applies. This chapter
+covers the API, then walks through the repo's complete production app:
+`examples/mnist_phoenix/`.
+
+## 20.1 Why Batching Matters
+
+```mermaid
+flowchart TD
+    R1["Request 1"] --> W["batching window<br/>wait up to batch_timeout ms<br/>OR until batch_size reached"]
+    R2["Request 2"] --> W
+    R3["Request 3"] --> W
+    RN["…Request N"] --> W
+    W --> STACK["stack into one batch tensor<br/>{N, C, H, W}"]
+    STACK --> PASS["single forward pass<br/>on the accelerator"]
+    PASS --> SPLIT["split results<br/>each caller gets its answer"]
+```
+
+On GPU this is routinely 10–100x higher throughput than sequential calls.
+
+Work one concrete example — assume a forward pass costs ~20ms whether the
+batch holds 1 or 32 items (true until the accelerator saturates):
+
+| Config | Added worst-case latency | Throughput ceiling |
+|--------|--------------------------|--------------------|
+| size 1, timeout 0ms | none | 50 req/s — one pass per request |
+| size 32, timeout 5ms | ~5ms wait | 1,600 req/s |
+| size 64, timeout 20ms | ~20ms wait | 3,200 req/s |
+
+`batch_timeout` bounds only the wait for the *first* arrival: under load,
+batches fill instantly and the timeout never binds; idle systems pay the
+full window per request. Practical calibration — timeout at a fraction of
+your latency budget, size near observed concurrency, raise size only while
+telemetry (§20.2) shows batches filling early. And batching is not always
+a win: rare, latency-bound calls (a nightly cron job) gain nothing from
+waiting for company.
+
+## 20.2 The API
+
+Wrap any function as a serving:
+
+```elixir
+{_, predict_fn} = Axon.build(mnist_model)
+
+# Keep captured params on the binary backend so Nx can inline them into JIT
+params =
+  init_fn.(Nx.template({32, 784}, :f32), Axon.ModelState.empty())
+  |> Nx.backend_copy(Nx.BinaryBackend)
+
+serving = Nx.Serving.jit(fn batch -> predict_fn.(params, batch) end)
+```
+
+Start it supervised:
+
+```elixir
+{:ok, _pid} =
+  Nx.Serving.start_link(
+    name: :mnist_classifier,
+    serving: serving,
+    batch_size: 32,      # max requests per batch
+    batch_timeout: 5     # max ms to wait filling a batch
+  )
+```
+
+Call it:
+
+```elixir
+# simple (creates its own batch of 1)
+Nx.Serving.run(serving, image)
+
+# through the named, batching process:
+Nx.Serving.batched_run(:mnist_classifier, Nx.Batch.concatenate([image]))
+```
+
+Client-side streaming decouples submitting work from consuming results —
+wrap a serving and `run/2` returns a lazy stream:
+
+```elixir
+streaming = Nx.Serving.streaming(serving)
+
+stream = Nx.Serving.run(streaming, image)
+
+for result <- stream do
+  send(self(), {:chunk, result.data})
+end
+```
+
+Built for token-by-token LLM output (Ch 19's `stream: true`) and any
+generation long enough that partial results keep callers alive.
+
+| Option | Meaning |
+|--------|---------|
+| `name` | registered name for `batched_run/2` |
+| `serving` | `%Nx.Serving{}` from `jit/2` or Bumblebee |
+| `batch_size` / `batch_timeout` | batching window knobs |
+
+Lifecycle and back-pressure are pure OTP. The supervised serving process
+receives `batched_run/2` calls synchronously: while it executes a batch,
+later callers simply wait in its mailbox — **the BEAM queue is the
+admission control**. There is no hidden worker pool to tune; scale by adding
+named servings (per model variant or tenant) and let routing spread load.
+Shutdown honors supervisor semantics — give the child a sensible `shutdown`
+value so in-flight batches drain on deploy.
+
+Telemetry: `[:nx, :serving, :batch_size]`, `[:nx, :serving, :latency]` —
+attach handlers for dashboards. Multiple models = multiple named servings.
+Scale horizontally behind a load balancer.
+
+## 20.3 Case Study: `examples/mnist_phoenix`
+
+A complete Phoenix app that trains an Axon MLP, persists weights, and serves
+predictions through `Nx.Serving`. Run it first:
+
+```bash
+cd examples/mnist_phoenix
+mix setup
+mix mnist.train --epochs 10        # trains + saves to priv/models/
+# mix mnist.retrain --epochs 5     # continue from saved model
+
+mix phx.server                     # http://localhost:4000 → draw a digit
+```
+
+Programmatic API too:
+
+```bash
+curl -X POST http://localhost:4000/api/predict \
+  -H 'content-type: application/json' \
+  -d '{"image":"<base64-encoded-784-byte-image>"}'
+```
+
+### The supervision tree
+
+```elixir
+def start(_type, _args) do
+  children = [
+    MnistPhoenixWeb.Telemetry,
+    {DNSCluster, query: ...},
+    {Phoenix.PubSub, name: MnistPhoenix.PubSub},
+    MnistPhoenix.ML.ServingManager,   # ← ML lifecycle as a GenServer
+    MnistPhoenixWeb.Endpoint          # web last, as usual
+  ]
+
+  Supervisor.start_link(children, strategy: :one_for_one, name: MnistPhoenix.Supervisor)
+end
+```
+
+The ML stack is *just more children* in the tree you already understand:
+
+```mermaid
+flowchart TD
+    SUP["MnistPhoenix.Supervisor"] --> TEL["Telemetry"]
+    SUP --> DNS["DNSCluster"]
+    SUP --> PS["PubSub"]
+    SUP --> SM["ML.ServingManager<br/>GenServer — model lifecycle"]
+    SM --> SERVE[":mnist_classifier<br/>Nx.Serving — batched inference"]
+    SUP --> EP["Web.Endpoint<br/>HTTP last, as usual"]
+```
+
+### Layer by layer
+
+**`ML.Model`** — pure model definition & data prep (`Axon.input → dense →
+dropout → dense → softmax`; MNIST download/normalize/one-hot; `train`,
+`evaluate`, `build_predict_fn`). Same content as Ch 18, in module form.
+
+**`ML.Persistence`** — saves `Axon.ModelState` to `priv/models/` via
+`:erlang.term_to_binary`, with explicit encode/decode for tensors:
+
+```elixir
+defp encode_term(%Nx.Tensor{} = tensor),
+  do: {:tensor, Nx.type(tensor), Nx.shape(tensor), Nx.to_binary(tensor)}
+
+defp decode_term({:tensor, type, shape, binary}),
+  do: binary |> Nx.from_binary(type) |> Nx.reshape(shape)
+```
+
+Plus JSON metadata (`saved_at`) alongside.
+
+**`ML.ServingManager`** — GenServer owning the lifecycle:
+
+```elixir
+def init(_opts) do
+  Nx.default_backend(EMLX.Backend)   # ← change per platform here
+
+  case load_model_and_start_serving() do
+    {:ok, model, params} -> {:ok, %{model: model, params: params, serving_started: true}}
+    {:error, reason} -> {:ok, %{model: nil, serving_started: false}}  # degrade, don't crash boot
+  end
+end
+```
+
+Also handles `:status` calls and `{:retrain, opts}` — retraining can happen
+live without restarting the endpoint.
+
+**`ML.Serving`** — starts the batched serving and exposes typed entry points:
+
+```elixir
+@serving_name :mnist_classifier
+@batch_size 32
+@batch_timeout 5
+
+def start_serving(model, params) do
+  predict_fn = Model.build_predict_fn(model)
+  serving_params = Nx.backend_copy(params, Nx.BinaryBackend)
+
+  serving_fn = fn _batch_key, opts ->
+    Nx.Defn.jit(fn batch -> predict_fn.(serving_params, batch) end, opts)
+  end
+
+  {:ok, _} =
+    serving_fn
+    |> Nx.Serving.new()
+    |> Nx.Serving.process_options(batch_size: @batch_size, batch_timeout: @batch_timeout)
+    |> then(&Nx.Serving.start_link(name: @serving_name, serving: &1))
+
+  {:ok, params}
+end
+
+def predict_single(image), do: image |> predict_single_output() |> Nx.argmax()
+def predict_batch(images),
+  do: Nx.Serving.batched_run(@serving_name, Nx.Batch.concatenate([images])) |> Nx.argmax(axis: 1)
+```
+
+Shape validation lives at the boundary (`ensure_batch_dim/1` accepts `{784}`
+or `{_, 784}` and raises otherwise).
+
+**`Mix.Tasks.Mnist.Train` / `Mnist.Retrain`** — ops tasks wrapping the same
+modules:
+
+```bash
+mix mnist.train --epochs 20 --batch-size 128
+```
+
+Tasks call `Trainer.train_and_save/1` → prepare data → train → evaluate →
+persist.
+
+### Telemetry Wiring and Warmup
+
+Attach handlers once at boot — the events carry batch sizes and latencies,
+ready for LiveDashboard or any metrics backend:
+
+```elixir
+:telemetry.attach_many(
+  "serving-metrics",
+  [
+    [:nx, :serving, :batch_size],
+    [:nx, :serving, :latency]
+  ],
+  fn event, measurements, _meta, _cfg ->
+    Logger.info("#{inspect(event)}: #{inspect(measurements)}")
+  end,
+  nil
+)
+```
+
+One operational subtlety: compilation is per-boot and per-shape-signature.
+The first real request after a deploy pays it — so health checks should send
+a synthetic prediction (a zeros tensor works) before marking the node ready.
+Kubernetes users know this as a readiness probe; here it doubles as JIT
+warmup.
+
+### Lessons to steal
+
+1. **Model lifecycle is a process**: load-on-boot, health via `:status`,
+   hot retrain via messages.
+2. **Params are immutable data**: copy to BinaryBackend once; capture in the
+   JIT closure.
+3. **Persistence is explicit**: serialize tensors with type+shape so loads
+   are backend-agnostic.
+4. **Degrade gracefully**: missing model file ≠ crashed app; the page renders
+   and reports serving status.
+5. **Batching knobs live next to the serving**, not scattered across callers.
+
+Deployment notes specific to EXLA-based releases:
+
+- Bake dependencies (and the downloaded XLA runtime archive) into the
+  release image; nodes must not fetch runtimes at boot.
+- Pre-populate the model directory (`priv/models/`) in the image or mount
+  it — first-boot downloads are an outage waiting to happen.
+- Container memory must cover weights + activations + BEAM heap; watch RSS
+  under load, not just at idle.
+- Keep backend selection in one place (here, `ServingManager.init/1`) so a
+  platform swap is reviewable as a one-line diff.
+
+## 20.4 A Reviewer's Checklist for Inference Services
+
+Before shipping any `Nx.Serving`-based service, walk this list — each row
+maps back to material above:
+
+| Concern | Question | Reference |
+|---------|----------|-----------|
+| Supervision | Serving a supervised child with sane shutdown? | §20.2 |
+| Degradation | Missing/corrupt model file degrades, not crashes? | §20.3 |
+| Shapes | Input validated at the boundary (rank, dtype, size)? | §20.3 |
+| Batching | Size/timeout match measured traffic, not guesses? | §20.1 |
+| Observability | batch_size/latency telemetry attached? | §20.3 |
+| Warmup | Readiness gating absorbs first-call compilation? | §20.3 |
+| Artifacts | Weights versioned and pinned beside the release? | §20.3 |
+| Backend | Platform selection centralized and reviewable? | Ch 17 |
+
+The meta-point for Erlang practitioners: none of this is novel machinery.
+It is `gen_server` etiquette, supervisor hygiene, and telemetry discipline —
+applied to tensors. Once the model is just another supervised process with
+an API, production AI stops feeling special.
+
+## Explore More
+
+- [Nx.Serving docs](https://hexdocs.pm/nx/Nx.Serving.html) — streaming
+  servings, process options, and the full telemetry event list
+- [`Nx.Batch`](https://hexdocs.pm/nx/Nx.Batch.html) — concatenate vs pad,
+  per-batch compilation keys
+- `examples/mnist_phoenix/` in this repo — read the four ML modules against
+  §20.3's lessons, then break one on purpose (delete a model file) to watch
+  graceful degradation work
+- [Telemetry guide](https://hexdocs.pm/telemetry/) — wire
+  `[:nx, :serving, :latency]` into a LiveDashboard chart
+- Exercise idea: add a probabilities endpoint to mnist_phoenix — return all
+  ten logits after softmax instead of only the argmax digit
+
+## Checkpoint
+
+1. Difference between `Nx.Serving.run/2` and `batched_run/2`?
+2. Where does the app change backends per platform?
+3. How would you add a second model to the same app?
+
+<details><summary>Answers</summary>
+
+1. `run/2` executes inline (own single batch); `batched_run/2` goes through
+   the registered serving process and joins other concurrent callers' batches.
+2. `MnistPhoenix.ML.ServingManager.init/1` (`Nx.default_backend/1`).
+3. Define its serving under a new name in `ML.Serving`, add it to the
+   supervision children (or ServingManager), call `batched_run(OtherName, ...)`.
+</details>
+
+**Next:** [Chapter 21 — LLM Integration & Agents](../part5-practice/21-llm-integration-and-agents.md)

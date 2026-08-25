@@ -1,0 +1,515 @@
+# Chapter 21 — LLM Integration & Agents
+
+LLM inference doesn't mean rewriting your application outside the BEAM. The
+winning architecture: **BEAM orchestrates; a specialized runtime computes.**
+
+## 21.1 The Division of Labor
+
+```mermaid
+flowchart TD
+    APP["Elixir Application"]
+    APP --> PHX["Phoenix<br/>sessions · streaming UI"]
+    APP --> OTP["OTP<br/>queues · supervision"]
+    APP --> AI["AI calls"]
+    PHX --> ADP["LLM Adapter"]
+    OTP --> ADP
+    AI --> ADP
+    ADP --> RT["llama.cpp / vLLM / Ollama"]
+    RT --> LLM["LLM"]
+```
+
+**The BEAM handles** (your existing strengths):
+
+- User sessions & authentication
+- Networking (HTTP, WebSocket, gRPC)
+- Streaming responses (chunked, SSE, WebSocket)
+- Rate limiting & quotas
+- Request queues & backpressure (GenStage)
+- Supervision & fault isolation
+- Distributed orchestration
+- Observability (telemetry, metrics, tracing)
+
+**The specialized runtime handles**: model loading & quantization, tensor
+computation, token generation/sampling, KV cache management.
+
+> The BEAM doesn't need to do every computation itself. It orchestrates
+> specialized runtimes extremely well.
+
+## 21.2 The Adapter Pattern
+
+One interface, swappable transports (Port to llama.cpp binary, NIF into its
+library, HTTP to Ollama/vLLM/TGI, or local Nx/Bumblebee):
+
+```elixir
+defmodule LLM do
+  @type backend :: :port | :nif | :http | :nx
+
+  def complete(prompt, opts \\ []) do
+    case Keyword.get(opts, :backend, :http) do
+      :http -> complete_http(prompt, opts)
+      :port -> complete_port(prompt, opts)
+      :nx   -> complete_nx(prompt, opts)
+    end
+  end
+
+  defp complete_http(prompt, opts) do
+    url = Keyword.get(opts, :url, "http://localhost:11434/api/generate")
+    model = Keyword.get(opts, :model, "llama3")
+
+    # Pass the map directly — Req encodes JSON for you.
+    # (A classic bug is calling Jason.encode! here AND passing json:,
+    #  which double-encodes into a JSON string body.)
+    case Req.post(url, json: %{model: model, prompt: prompt, stream: false}) do
+      {:ok, %{status: 200, body: %{"response" => response}}} ->
+        {:ok, response}
+
+      {:ok, %{status: status, body: body}} ->
+        {:error, {:http_error, status, body}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp complete_port(prompt, _opts) do
+    # Port.open({:spawn_executable, "llama-cli"}, ...) → talk stdin/stdout
+    {:ok, "port-based response for: #{prompt}"}
+  end
+
+  defp complete_nx(_prompt, _opts) do
+    # Bumblebee.Text.generation serving started locally (Ch 19)
+    {:ok, "nx-based response"}
+  end
+end
+
+# Runnable against a local Ollama:
+# LLM.complete("Explain OTP supervision in one sentence",
+#   backend: :http, url: "http://localhost:11434/api/generate", model: "llama3")
+```
+
+This is the Erlang pattern you know — `gen_server` calling a Port/NIF —
+applied to LLM runtimes.
+
+### From a `case` Clause to a Behaviour
+
+The `case` works until you need a second transport, tests without a
+network, or per-environment selection. The upgrade is the contract tool
+you know from `-callback` in Erlang — a behaviour plus adapters:
+
+```elixir
+defmodule LLM.Provider do
+  @callback complete(String.t(), keyword()) ::
+              {:ok, String.t()} | {:error, term()}
+end
+
+defmodule LLM.Providers.Mock do
+  @behaviour LLM.Provider
+
+  @impl true
+  def complete(prompt, _opts), do: {:ok, "echo: #{prompt}"}
+end
+```
+
+An HTTP adapter wraps the Req code above; local inference wraps
+`Nx.Serving` (Ch 19). Selection becomes configuration, not code:
+
+```elixir
+# config/test.exs — no sockets in CI
+config :my_app, :llm_provider, LLM.Providers.Mock
+
+# config/runtime.exs — real transport
+config :my_app, :llm_provider, LLM.Providers.HTTP
+
+defmodule LLM do
+  def complete(prompt, opts \\ []) do
+    default = Application.get_env(:my_app, :llm_provider, LLM.Providers.Mock)
+    provider = Keyword.get(opts, :provider, default)
+    provider.complete(prompt, opts)
+  end
+end
+```
+
+Forget a callback and the compiler warns — exactly as `-behaviour` does in
+Erlang. Same public API, open for extension without touching dispatch.
+
+## 21.3 Streaming Into LiveView
+
+Ollama streams NDJSON. With Req, `into: :self` turns the response body into a
+lazy `Stream` of raw chunks — a perfect fit:
+
+```elixir
+defmodule LLM.Stream do
+  def stream_complete(prompt, opts \\ []) do
+    url = Keyword.get(opts, :url, "http://localhost:11434/api/generate")
+    model = Keyword.get(opts, :model, "llama3")
+
+    case Req.post(url,
+           json: %{model: model, prompt: prompt, stream: true},
+           into: :self
+         ) do
+      {:ok, %Req.Response{status: 200, body: chunk_stream}} ->
+        chunk_stream
+        |> Stream.map(&parse_ollama_chunk/1)
+        |> Stream.reject(&(&1 == ""))
+
+      {:ok, resp} ->
+        [{:error, {:http_error, resp.status}}]
+
+      {:error, reason} ->
+        [{:error, reason}]
+    end
+  end
+
+  # Ollama NDJSON lines look like:
+  # {"response":"Hel","done":false}\n{"response":"lo","done":true}
+  defp parse_ollama_chunk(chunk) do
+    case Jason.decode(chunk) do
+      {:ok, %{"response" => text}} -> text
+      _ -> ""
+    end
+  end
+end
+
+# In a LiveView:
+def handle_event("chat", %{"message" => msg}, socket) do
+  {:noreply,
+   socket
+   |> assign(:stream, LLM.Stream.stream_complete(msg))
+   |> assign(:response, "")}
+end
+
+# Consume the lazy stream in handle_info and push deltas to the client.
+```
+
+The stream is pull-based and backpressured — if rendering can't keep up,
+HTTP reads pause. Same shape as `Stream.resource`, just provided by Req.
+
+### Backpressure, Made Explicit
+
+`into: :self` builds exactly the `Stream.resource` machine you would
+hand-roll around a socket: acquire the request, yield a chunk only when
+the consumer pulls, and run cleanup even when the consumer halts early.
+Slow rendering therefore pauses HTTP reads — demand flows upstream to the
+socket, exactly like GenStage demand.
+
+One catch the convenience hides: **TCP chunks are not lines**, so NDJSON
+and SSE need reassembly across chunk boundaries — SSE just adds a
+`"data: "` prefix and a `data: [DONE]` sentinel:
+
+```elixir
+defmodule LLM.Lines do
+  # Raw chunks → complete lines; a partial tail stays buffered.
+  def to_lines(chunks) do
+    Stream.transform(chunks, "", fn chunk, buffer ->
+      parts = String.split(buffer <> chunk, "\n")
+      {Enum.drop(parts, -1), List.last(parts)}
+    end)
+  end
+end
+```
+
+## 21.4 Production Patterns
+
+| Pattern | Use Case |
+|---------|----------|
+| Oban workers | Background jobs (summarization, embedding backfills) |
+| GenStage | Batch requests → one LLM call → fan out |
+| Poolboy | Pool of Port/NIF connections to llama.cpp |
+| Phoenix Channels | Real-time streaming to browsers |
+| Nx.Serving | Batched local inference for embeddings/classification |
+
+### Wrong vs Right: Fan-Out Shape
+
+Batch-embedding 500 documents? The naive version opens 500 simultaneous
+requests — the BEAM shrugs; the provider answers with 429s:
+
+```elixir
+# WRONG — unbounded: every task launches at once.
+tasks = Enum.map(prompts, &Task.async(LLM, :complete, [&1]))
+results = Enum.map(tasks, &Task.await(&1, 30_000))
+
+# RIGHT — bounded window, per-task timeout, timeouts become values.
+results =
+  Task.async_stream(prompts, &LLM.complete/1,
+    max_concurrency: 16,
+    timeout: 30_000,
+    on_timeout: :kill_task
+  )
+  |> Enum.map(fn
+    {:ok, result} -> result
+    {:exit, reason} -> {:error, reason}
+  end)
+```
+
+`max_concurrency` + `timeout`: GenStage's demand-based flow control in
+one option.
+
+### Retry Policy: Idempotent, Transient, Deadline-Budgeted
+
+| Response | Action |
+|----------|--------|
+| 429 | Retry — honour `Retry-After` |
+| 500/502/503/504 | Retry — two or three attempts |
+| 400/401/403/404 | Never — fix the request |
+
+Req ships this: `retry: :transient` retries 5xx/429/timeouts with
+exponential backoff and jitter by default. Budget the **total deadline**,
+not just per attempt. Four guardrails worth bolting on early:
+
+- **Don't park a GenServer:** route LLM calls through delayed replies
+  (`Task.start` + `GenServer.reply/2`) — never block `handle_call`.
+- **Rate limits:** treat 429 + `Retry-After` as admission control; an ETS
+  token bucket per user rejects *before* spend happens.
+- **Costs:** token spend is prompt-dominated — hoist static prefixes;
+  ~4 characters/token is close enough for quota accounting.
+- **Breaker + evaluation:** fuse-style counting (N failures ⇒ fail fast
+  for a cooldown, then probe); replay a golden set via Oban to gate every
+  prompt change.
+
+## 21.5 A Complete RAG Pipeline
+
+Every step runs on the boundary discipline from Ch 17:
+
+```elixir
+defmodule RAGPipeline do
+  @doc """
+  1. Embed query        (Nx + EXLA/EMLX — Ch 19 text_embedding)
+  2. Vector search      (Postgres + pgvector / Redis)
+  3. Retrieve docs      (Ecto — Ch 11)
+  4. Generate answer    (LLM via Port/HTTP — this chapter)
+  5. Stream to user     (Phoenix LiveView — Ch 10)
+  """
+  def query(question) do
+    embedding = Embeddings.embed(question)
+
+    chunks = VectorSearch.top_k(embedding, k: 5)
+
+    context = Enum.map_join(chunks, "\n---\n", & &1.content)
+
+    prompt = build_prompt(question, context)
+    {:ok, stream} = LLM.Stream.stream_complete(prompt)
+
+    stream
+  end
+end
+```
+
+### Chunking Decides Retrieval Quality
+
+Vectors cannot fix bad segmentation — chunk thoughtfully at ingest:
+
+| Strategy | How | Best for | Weakness |
+|----------|-----|----------|----------|
+| Fixed size | N tokens + overlap | uniform text, logs | cuts mid-sentence |
+| Recursive | heading → para → sentence | structured docs | separators per format |
+| Semantic | split on embedding-distance jumps | prose, chat logs | extra embedding passes |
+
+Default to fixed-with-overlap; go recursive for structured docs. Store
+`doc_id` + `chunk_index` beside each vector so answers can cite sources.
+
+### Rank Fusion Beats Score Fusion
+Vector search misses exact tokens — error codes, function names — so run
+keyword search alongside it and merge the two ranked lists with
+**reciprocal rank fusion**: each document scores `Σ 1/(k + rank)` over
+every ranking it appears in (`k ≈ 60`). A dozen-line `Enum.flat_map/2` +
+`Enum.reduce/3` into a score map implements it. Ranks are comparable
+across retrievers where raw similarity scores are not, so consensus wins
+with zero score-calibration step.
+
+## 21.6 The Agent Landscape
+
+The BEAM's primitives map onto agent requirements almost embarrassingly well:
+
+| Agent Requirement | BEAM Primitive | Framework Mapping |
+|-------------------|----------------|-------------------|
+| Persistent state per agent | GenServer | Jido Agent, session state |
+| Supervision & restart | Supervisor | Jido Supervisor |
+| Inter-agent messaging | `:gen_statem`, PubSub | Jido Signal, LangChain callbacks |
+| Distributed coordination | `:rpc`, `:pg`, Phoenix.PubSub | distributed agent pools |
+| Backpressure & flow control | GenStage, Broadway | streaming pipelines |
+
+### Jido — OTP-native autonomous agents
+
+Agents are GenServers with declarative skills/signals:
+
+```elixir
+defmodule MyApp.Agents.Researcher do
+  use Jido.Agent,
+    skills: [MyApp.Skills.WebSearch, MyApp.Skills.Summarize],
+    sensors: [MyApp.Sensors.NewTask]
+end
+
+children = [
+  {Jido.Supervisor, agents: [MyApp.Agents.Researcher], pool_size: 10}
+]
+```
+
+### LangChain Elixir — chains, tools, memory
+
+```elixir
+{:ok, chain} =
+  LangChain.Chains.LLMChain.new!(
+    llm: ChatOpenAI.new!(model: "gpt-4o"),
+    prompt: PromptTemplate.new!("Research: {topic}"),
+    memory: ConversationBufferMemory.new!()
+  )
+
+{:ok, result} = chain.run(%{topic: "Elixir agent frameworks"})
+```
+
+### Instructor — structured output via Ecto schemas
+
+```elixir
+defmodule ResearchResult do
+  use Ecto.Schema
+  @primary_key false
+  embedded_schema do
+    field :summary, :string
+    field :key_points, {:array, :string}
+    field :confidence, :float
+  end
+end
+
+{:ok, %ResearchResult{} = result} =
+  Instructor.chat_completion(
+    model: "gpt-4o",
+    response_model: ResearchResult,
+    messages: [%{role: "user", content: "Summarize the BEAM ecosystem"}],
+    max_retries: 3
+  )
+```
+
+### ReqLLM / LlmComposer
+
+- **ReqLLM** — unified HTTP clients (OpenAI, Anthropic, Ollama, Mistral) with
+  streaming + retries over Req.
+- **LlmComposer** — declare workflows as data (steps, parallel branches,
+  loops), compile to executable graphs.
+
+## 21.7 Minimal Multi-Agent Demo (Pure OTP)
+
+You can build real multi-agent systems with nothing but GenServers:
+
+```elixir
+defmodule ResearchAgent do
+  use GenServer
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  def research(topic), do: GenServer.call(__MODULE__, {:research, topic})
+
+  @impl true
+  def handle_call({:research, topic}, _from, state) do
+    summary = "Summary of #{topic}"       # ← replace with LLM adapter call
+    {:reply, summary, state}
+  end
+end
+
+defmodule WritingAgent do
+  use GenServer
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  def write(summary), do: GenServer.call(__MODULE__, {:write, summary})
+
+  @impl true
+  def handle_call({:write, summary}, _from, state) do
+    article = "Article based on: #{summary}"
+    {:reply, article, state}
+  end
+end
+
+Supervisor.start_link([ResearchAgent, WritingAgent], strategy: :one_for_one)
+
+summary = ResearchAgent.research("Elixir agents")
+article = WritingAgent.write(summary)
+```
+
+Each agent is supervised, observable (`:sys.get_state`), and distributable.
+
+> **The BEAM is not just a runtime for agents — it is the agent architecture
+> itself.**
+
+### The Tool-Call Loop as a `gen_statem`
+
+An agent that plans → calls tools → observes → repeats is a state machine,
+and you already own the right primitive. Injected funs stand in for the
+LLM adapter, keeping the loop pure and testable:
+
+```elixir
+defmodule AgentLoop do
+  @behaviour :gen_statem
+
+  def start_link(opts), do: :gen_statem.start_link(__MODULE__, opts, [])
+
+  @impl true
+  def callback_mode, do: :state_functions
+
+  @impl true
+  def init(opts) do
+    data = %{question: Keyword.fetch!(opts, :question),
+             decider: Keyword.fetch!(opts, :decider),
+             executor: Keyword.fetch!(opts, :executor),
+             turn: 0, max: Keyword.get(opts, :max_turns, 5), answer: nil}
+
+    {:ok, :thinking, data, [{:next_event, :internal, :step}]}
+  end
+
+  # one model turn per :step event; the cap bounds spend
+  def thinking(:internal, :step, %{turn: t, max: m} = d) when t >= m do
+    {:next_state, :failed, d, []}
+  end
+
+  def thinking(:internal, :step, d) do
+    case d.decider.(d.question, d.turn) do
+      %{tool_calls: [], answer: answer} ->
+        {:next_state, :done, %{d | answer: answer}, []}
+
+      %{tool_calls: calls} ->
+        {:keep_state, %{d | turn: d.turn + 1},
+         [{:next_event, :internal, {:exec, calls}}]}
+    end
+  end
+
+  def thinking(:internal, {:exec, calls}, d) do
+    _results = d.executor.(calls)   # append results to the transcript here
+    {:keep_state_and_data, [{:next_event, :internal, :step}]}
+  end
+
+  # terminal states absorb stragglers; inspect via :sys.get_state/1
+  def done(_e, _c, _d), do: :keep_state_and_data
+  def failed(_e, _c, _d), do: :keep_state_and_data
+end
+```
+
+Drive it with a `decider` that returns tool calls until it returns
+`%{tool_calls: [], answer: ...}`; `{state, data} = :sys.get_state(pid)`
+then shows `:done` plus the answer. The cap bounds cost, supervision
+restarts a wedged loop, and `:sys` traces every transition.
+
+## Explore More
+
+- [Req docs](https://hexdocs.pm/req/Req.html) — streaming responses
+  (`into: :self`), retries, and step instrumentation
+- [Instructor](https://hexdocs.pm/instructor/) — structured outputs via Ecto
+  schemas with automatic retry/validation (§21.6)
+- [Jido](https://hexdocs.pm/jido/) — OTP-native agent framework; read its
+  supervision strategy against §21.7's hand-rolled version
+- [pgvector](https://github.com/pgvector/pgvector) — the Postgres side of the
+  RAG pipeline; pair with Ch 11's Ecto knowledge
+- Exercise idea: extend §21.5's RAGPipeline with real pgvector retrieval —
+  embed documents at write time with an Oban worker, query-time top-k in
+  Ecto, stream answers through a LiveView
+
+## Checkpoint
+
+1. Which BEAM primitive gives each agent isolated persistent state?
+2. Name three transports an LLM adapter can hide behind.
+3. In RAG, which steps are numerical vs data vs web?
+
+<details><summary>Answers</summary>
+
+1. GenServer.
+2. Port (external binary), NIF (in-process library), HTTP (Ollama/vLLM/API),
+   plus local Nx/Bumblebee.
+3. Numerical: embedding + generation; Data: vector search/retrieval;
+   Web: LiveView streaming to the user.
+</details>
+
+**Next:** [Chapter 22 — Architecture Philosophy](22-architecture-elixir-vs-go.md)

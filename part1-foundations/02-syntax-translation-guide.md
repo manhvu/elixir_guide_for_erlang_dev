@@ -1,0 +1,734 @@
+# Chapter 2 — Syntax Translation Guide
+
+For Erlang developers the biggest perceived barrier is syntax. Reality: the
+concepts are identical; only keywords and surface forms differ. This chapter
+is your translation dictionary — read it once, then keep it as a reference.
+
+How to use it: each section pairs a concept table with side-by-side code.
+The tables are for lookup; the code is for building intuition.
+
+## 2.1 Code Organization
+
+| Concept | Erlang | Elixir |
+|---------|--------|--------|
+| File extension | `.erl` | `.ex` / `.exs` |
+| Module declaration | `-module(name).` | `defmodule Name do ... end` |
+| Export functions | `-export([fun/arity]).` | `def fun(args)` (public by default) |
+| Private functions | Not exported | `defp fun(args)` |
+| Include files | `-include("file.hrl").` | Not needed (`import`/`alias`) |
+| Module attributes | `-define(MACRO, value).` | `@attribute value` |
+| Comments | `% comment` | `# comment` |
+
+**Erlang** — annotated:
+
+```erlang
+-module(math).              % module name = file name = atom
+-export([add/2, sub/2]).    % opt-in exports; nothing public by default
+
+-define(DEFAULT, 0).        % compile-time macro constant
+
+add(A, B) -> A + B.
+sub(A, B) -> A - B.
+```
+
+**Elixir** — same program:
+
+```elixir
+defmodule Math do           # CamelCase alias; compiles to atom :"Elixir.Math"
+  @default 0                # module attribute — inlined at compile time
+
+  def add(a, b), do: a + b   # def = exported (public) by default
+  def sub(a, b), do: a - b
+
+  defp private_fun, do: :ok  # defp = private, invisible outside this module
+end
+```
+
+Two mental flips worth noting:
+
+1. **Visibility inverts.** Erlang is private-by-default (`-export` opts in);
+   Elixir is public-by-default (`defp` opts out). Idiomatic Elixir still keeps
+   most functions `defp` — treat public surface as deliberate API design.
+2. **Module names are aliases.** `MyApp.Utils` is sugar for the atom
+   `:"Elixir.MyApp.Utils"`; nested naming is convention plus aliasing,
+   covered in §2.2. There are no dotted atoms like `my_app_utils`.
+
+`.ex` vs `.exs`: `.ex` compiles to BEAM files on disk (your application);
+`.exs` is *script* form — evaluated directly, nothing written to disk
+(tests, config, Mix files). Like `.erl` vs running `erl -s ...` one-offs,
+but first-class in tooling.
+
+### Attributes vs Macros: What Happens at Compile Time
+
+`@attribute` succeeds `-define`, but the mechanics differ in one useful way:
+a `-define` performs *textual substitution* wherever invoked; an attribute
+stores a **value** (an Elixir term, or quoted code) evaluated once, then
+inlined at each reference:
+
+```elixir
+defmodule Config do
+  @ttl 60                       # a plain value — inlined at every use
+  @routes [:health, :metrics]   # lists, maps — any term works
+
+  def ttl, do: @ttl             # compiles down to the literal 60
+
+  def fresh?(now, seen) when now - seen <= @ttl, do: :fresh
+  def fresh?(_, _), do: :stale  # attributes are legal IN GUARDS — by the
+end                             # time guards elaborate, @ttl IS 60
+```
+
+Two power tools ride the same mechanism: `accumulate: true` collects
+repeated attributes into a list (this is how `@doc` stacks entries), and
+`persist: true` writes an attribute into the `.beam` metadata — the chunk
+mechanism that also carries Erlang's compile-time attributes. `@moduledoc`
+and `@doc` persist exactly this way into documentation chunks, which the
+ExDoc flow in Chapter 03 consumes.
+
+## 2.2 Modules, Imports, Constants
+
+| Concept | Erlang | Elixir |
+|---------|--------|--------|
+| Define module | `-module(name).` | `defmodule Name do ... end` |
+| Alias long name | Manual | `alias MyApp.LongModule, as: Short` |
+| Import functions | Not built-in | `import Module, only: [fun: arity]` |
+| Require macros | `-include_lib(...)` | `require Module` |
+| Compile-time constant | `-define(PI, 3.14).` | `@pi 3.14` |
+
+Four distinct tools replace Erlang's single `include` mechanism:
+
+- **alias** — rename a module for qualified calls: `alias MyApp.Long.Module`
+  lets you write `Module.run/1`. Zero runtime effect; pure naming.
+- **import** — bring functions into local scope so they're called unqualified.
+  Restrict with `only:`/`except:` to keep provenance readable.
+- **require** — makes a module's *macros* available (macros must be
+  required before use — the compiler needs to expand them).
+- **@attribute** — compile-time constants and annotations, the `-define`
+  successor (plus metadata roles like `@doc`, `@spec`, `@impl`).
+
+Side-by-side retry utility:
+
+```elixir
+defmodule MyApp.Utils do
+  @max_retries 3                    # inlined wherever referenced — same
+                                    # expansion semantics as -define
+
+  def retry(_fun, 0), do: {:error, :max_retries}   # clause 1: base case
+                                                   # (pattern on arg count!)
+  def retry(fun, n) do                             # clause 2: recursive case
+    case fun.() do                                 # note: anonymous fns call
+      :ok -> :ok                                   #       with .()
+      _ -> retry(fun, n - 1)
+    end
+  end
+end
+```
+
+Compare with its Erlang twin from §2.1's table: identical recursion shape,
+identical pattern-matching-on-clauses. Differences are punctuation: no
+terminating dot, clauses separated implicitly by newline, `fun.()` instead of
+`(Fun)()`.
+
+> **From Erlang you know:** module attributes compile to the same constants
+> mechanism as `-define`. `@max_retries 3` is inlined at expansion time.
+
+## 2.3 Records → Structs
+
+Structs are maps with a compile-time-checked `__struct__` field. They replace
+records with better pattern matching, enforced keys, and protocol dispatch
+(Ch 05):
+
+| Concept | Erlang (Records) | Elixir (Structs) |
+|---------|------------------|------------------|
+| Definition | `-record(user, {name, age}).` | `defstruct [:name, :age]` inside a module |
+| Creation | `#user{name = "Alice"}` | `%User{name: "Alice"}` |
+| Access | `User#user.name` | `user.name` |
+| Update | `User#user{age = 31}` | `%{user \| age: 31}` |
+| Pattern match | `#user{name = Name} = R` | `%User{name: name} = user` |
+| Defaults | `-record(user, {name = "", age = 0})` | `defstruct name: "", age: 0` |
+| Required keys | No | Yes (`@enforce_keys`) |
+
+```elixir
+defmodule User do
+  @enforce_keys [:id]            # compile error if :id missing at construction
+  defstruct [:id, name: "", age: 0]
+end
+
+# Multi-clause accessors read exactly like record guards:
+def get_name(%User{name: name}), do: name
+
+def update_age(%User{} = user, new_age) do
+  %{user | age: new_age}         # update syntax: raises if key doesn't exist
+end
+```
+
+Three upgrades over records to appreciate:
+
+1. **One struct per module** — the module becomes home to related functions
+   (constructors, domain logic), not just data.
+2. **`@enforce_keys`** turns "forgot to set the field" into a compile-time
+   crash instead of a runtime `undefined`.
+3. Structs participate in protocols (§5.2) and get pretty inspection for free.
+
+### Structs Under the Hood: Just a Tagged Map
+
+A struct is literally a map carrying a `__struct__` key — no new VM type,
+which is why records-as-tuples never needed special VM support either:
+
+```elixir
+iex> user = %User{id: 1, name: "Ada"}
+iex> user.__struct__
+User
+iex> is_map(user) && is_struct(user)
+true
+iex> %{name: name} = user        # a plain-map pattern MATCHES a struct…
+"Ada"
+```
+
+That last line is the standing footgun: `%{}` matches *any* struct, so a
+loose map pattern silently accepts foreign types. Match `%User{}` (pins the
+type, not just fields) or guard with `is_struct/2` when the type matters.
+Conversely, `Map` and `Access` functions treat structs as plain maps —
+handy for bulk work, risky when invariants matter (see §5.4).
+
+## 2.4 Control Flow & Functions
+
+Anonymous functions use `fn` instead of `fun`; clauses separate with newlines
+instead of `;`; no terminating dot. Everything below is iex-runnable:
+
+```elixir
+# Anonymous function with multiple clauses — matches like any function head:
+fun = fn
+  {:ok, value} -> value
+  {:error, reason} -> raise reason
+end
+
+fun.({:ok, 42})          #=> 42     # NOTE the .() call syntax for anonymous fns
+
+# case — like Erlang's but semicolon-free; each arrow-clause on its own line
+case File.read("config.txt") do
+  {:ok, body} -> body
+  {:error, :enoent} -> "default"
+end
+
+# try/catch/after — note the extra rescue arm for exceptions (Elixir adds
+# structured exceptions ON TOP of Erlang's throw/exit/error classes):
+try do
+  raise "oops"
+rescue
+  e in RuntimeError -> "handled: #{e.message}"   # exceptions → rescue
+catch
+  :exit, reason -> handle_exit(reason)           # exits → catch (as in Erlang)
+after
+  :cleanup                                       # always runs
+end
+```
+
+### Error Classes: throw, exit, raise Map Cleanly
+
+Elixir keeps all three Erlang error classes and adds a friendlier front
+door for the `error` class. Full mapping:
+
+| Erlang construct | Class | Elixir home |
+|------------------|-------|-------------|
+| `throw(Term)` | `:throw` | `throw(term)` + `catch` arm |
+| `exit(Reason)` | `:exit` | `exit(reason)` + `catch :exit, r ->` |
+| `erlang:error(R)`, badmatch, ... | `:error` | `raise` + `rescue` arm |
+
+`rescue` is sugar over `catch :error` that unwraps exception structs; the
+plain `catch` clause still speaks raw classes, so interop code translates
+verbatim:
+
+```elixir
+try do
+  throw(:thrown_value)
+catch
+  thrown -> {:caught_throw, thrown}      # :throw class: single payload
+end
+#=> {:caught_throw, :thrown_value}
+
+try do
+  exit(:shutdown_requested)
+catch
+  :exit, reason -> {:caught_exit, reason}
+end
+#=> {:caught_exit, :shutdown_requested}
+
+try do
+  raise ArgumentError, message: "bad input"
+rescue
+  e in ArgumentError -> {:caught_error, e.message}
+end
+#=> {:caught_error, "bad input"}
+```
+
+Style rule: `raise`/`rescue` for your own APIs (structured, pattern-
+matchable); reserve `throw` for non-local early returns inside library
+macros (Plug uses it internally); `exit` stays what it always was — a
+process-shutdown signal.
+
+`if` is a macro built on `case`, with an optional `else` block. Note that
+**`unless/2` is deprecated** in modern Elixir — prefer `if not ...` or
+explicit `case`.
+
+### Capture Syntax — Read It Before You Need It
+
+You will meet `&` everywhere in Elixir. Two forms, one idea — reference a
+function without calling it:
+
+```elixir
+&(&1 + 1)          # anonymous capture: fn x -> x + 1 end
+                   #   &1, &2… are positional args
+
+&Integer.is_even/1 # named capture: the existing function Integer.is_even/1
+                   #   module-qualified, arity explicit
+
+Enum.filter(1..6, &Integer.is_even/1)   #=> [2, 4, 6]
+Enum.map([1, 2], &(&1 * 10))            #=> [10, 20]
+```
+
+This replaces Erlang's `fun X -> X * 10 end` and `fun lists:max/1`-style
+references. When you see `&Mod.fun/arity` in a pipe chain, mentally read
+"pass that function itself along."
+
+### Anonymous Functions Are Closures — Frozen Ones
+
+Like Erlang `fun`s, Elixir `fn`s capture surrounding bindings. Since nothing
+rebinds, the capture is effectively a frozen snapshot:
+
+```elixir
+threshold = 10
+over? = fn x -> x > threshold end    # threshold is baked in HERE
+
+threshold = 999                      # rebinds the outer name only
+over?.(50)                           #=> false — the fn still sees 10
+```
+
+The Erlang equivalent behaves identically (`Over = fun(X) -> X > Threshold
+end`), so this is confirmation rather than news — but it explains why
+"stale closure" bugs from mutable languages simply cannot happen here.
+
+### Guards (`when`) — Same Idea, Richer Library
+
+Guards work exactly like Erlang's, joined by `and`/`or` (strict boolean) or
+the relaxed `&&`/`||`. `Kernel` auto-imports ~40 guard-safe functions:
+type checks (`is_integer/1`, `is_binary/1`, `is_struct/1`...), size checks
+(`byte_size/1`, `tuple_size/1`, `map_size/1`, `length/1`), arithmetic
+(`div/2`, `rem/2`, `abs/1`, `round/1`...), plus `hd/1`, `tl/1`, `elem/2`,
+`self()`, `node()`:
+
+```elixir
+def drive(%User{age: age}) when age >= 16 do
+  :allowed
+end
+
+def classify(term) when is_binary(term), do: :text
+def classify(term) when is_integer(term) and term > 0, do: :positive
+```
+
+You can compose your own guard-safe helpers with `defguard` — reusable guard
+fragments that expand inline (so they stay guard-legal):
+
+```elixir
+defmodule MyGuards do
+  defguard is_adult(age) when is_integer(age) and age >= 18
+end
+
+defmodule Voter do
+  import MyGuards
+
+  def check(age) when is_adult(age), do: {:ok, :vote}
+  def check(_age), do: {:error, :too_young}
+end
+```
+
+### Numbers: `/` Is Always Float Division
+
+A classic stumble even for Erlang devs who assumed parity. Kernel docs are
+explicit: `/` returns a float; integer division needs `div/2`, remainder
+`rem/2`; power is `**`; both divisions by zero raise `ArithmeticError`:
+
+```elixir
+iex> 5 / 2        #=> 2.5
+iex> 5 / 1        #=> 5.0   ← always float, even when evenly divisible!
+iex> div(5, 2)    #=> 2
+iex> rem(5, 2)    #=> 1
+iex> 2 ** 10      #=> 1024
+iex> round(3.6); trunc(3.6); floor(3.6); ceil(3.6)
+4; 3; 3; 4
+```
+
+### Equality: `==` vs `===`
+
+Same distinction as Erlang's `==` vs `=:=` family, different symbols:
+
+```elixir
+iex> 1 == 1.0      #=> true   (numeric comparison across int/float)
+iex> 1 === 1.0     #=> false  (strict match comparison)
+iex> 1 !== 1.0     #=> true
+```
+
+Translation line: map Erlang `=` (match) → Elixir `=`; map `==`/`!=` →
+same symbols; map `=:=`/`=/=` (exact) → `===`/`!==`.
+
+### Pinning: Everywhere a Pattern Appears
+
+`^var` reappears beyond the §2.7 gotcha — it is legal in *every* pattern
+position where the name is in scope: `case`, `receive`, `fn` heads, `for`
+generators, and nested matches:
+
+```elixir
+expected = {:ok, :ready}
+poll = fn -> {:ok, :ready} end
+
+case poll.() do
+  ^expected -> :unchanged          # match AGAINST the earlier binding
+  other -> {:drifted, other}
+end
+
+listener = fn                      # pins close over the binding captured
+  ^expected -> :exact              # when the fn was created
+  _ -> :drifted
+end
+```
+
+One asymmetry worth naming: pinning makes no sense in `def` heads — module-
+level functions have no enclosing lexical scope to pin against. Erlang's
+`f(X) when X =:= Expected` muscle memory maps to guards over module
+attributes (§2.1), not to `^`.
+
+### Sigils — Literals With a Twist
+
+Sigils build common literals concisely (all runnable):
+
+```elixir
+iex> ~c"hello"            # charlist — what Erlang calls "string"
+'hello'
+iex> ~s"hello #{1 + 1}"   # string with interpolation
+"hello 2"
+iex> ~S"#{no_interp}"     # raw string, no interpolation/escapes
+"\#{no_interp}"
+iex> ~w(a b c)            # word list — splits on whitespace
+["a", "b", "c"]
+iex> ~r\d+/               # Regex struct
+~r\d+/
+iex> ~U[2026-08-25 12:00:00Z] |> DateTime.to_date()
+~D[2026-08-25]
+```
+
+Mnemonic: lowercase sigils interpolate and process escapes (`~s`, `~c`);
+uppercase versions are raw (`~S`, `~C`). Delimiters are interchangeable:
+`~w(...)` ≡ `~w[...]` ≡ `~w|...|` — pick per readability.
+
+Date/time sigils build calendar structs directly — no parsing, no
+stringly-typed dates:
+
+```elixir
+iex> ~D[2026-08-25]                 # Date struct
+~D[2026-08-25]
+iex> ~T[09:41:00.123]               # Time (microsecond precision)
+~T[09:41:00.123000]
+iex> ~N[2026-08-25 09:41:00]        # NaiveDateTime — no timezone attached
+~N[2026-08-25 09:41:00]
+iex> ~U[2026-08-25 09:41:00Z]       # DateTime — UTC enforced at build time
+~U[2026-08-25 09:41:00Z]
+
+iex> ~w(read write)a                # ~w takes a modifier for the element type
+[:read, :write]
+iex> ~w(1 2)s                # s → strings (default); c → charlists
+["1", "2"]
+```
+
+### Interpolation vs `io_lib:format`
+
+`#{}` inside strings calls `to_string/1`, which dispatches through the
+String.Chars protocol (§5.2) — atoms, numbers, binaries and structs with an
+implementation pass through; anything else raises:
+
+```elixir
+iex> "n=#{40 + 2}"
+"n=42"
+iex> "#{:ok}"                       # atoms implement String.Chars
+"ok"
+iex> inspect({:ok, 1})              # inspect/1 handles ANY term
+"{:ok, 1}"
+```
+
+For printf-style control, the Erlang machinery remains one atom away —
+format string in, iodata out:
+
+```elixir
+iex> :io_lib.format("~s: ~.2f kg", ["cargo", 12.5]) |> IO.iodata_to_binary()
+"cargo: 12.50 kg"
+```
+
+Rule of thumb: interpolation for gluing known-good values; `inspect/1` when
+debugging arbitrary terms; `:io_lib.format` when you need widths, precision,
+or compatibility with APIs expecting format strings.
+
+## 2.5 The Pipe Operator
+
+The single most visible ergonomic change. Instead of nesting inside-out —
+where you read the *last* operation first:
+
+```erlang
+Result = lists:sum(                        %% ③ outermost = LAST step
+           lists:map(fun(X) -> X * 2 end,  %% ② middle
+                     lists:filter(fun(X) -> X > 5 end,
+                                  lists:seq(1, 10)))).  %% ① innermost = FIRST
+```
+
+You thread left-to-right, top-to-bottom, passing each result as the
+**first argument** of the next call:
+
+```mermaid
+flowchart LR
+    R["1..10<br/>(range)"] -->|"filter &(&1 > 5)"| A["[6, 7, 8, 9, 10]"]
+    A -->|"map &(&1 * 2)"| B["[12, 14, 16, 18, 20]"]
+    B -->|"sum()"| C["80"]
+```
+
+```elixir
+result =
+  1..10
+  |> Enum.filter(&(&1 > 5))
+  |> Enum.map(&(&1 * 2))
+  |> Enum.sum()
+#=> 80
+```
+
+Mechanics worth internalizing once: `x |> f(y)` rewrites to `f(x, y)`. That
+works because Enum functions deliberately take the collection *first* —
+argument order across the stdlib is designed for piping. Same semantics as
+threading through staged variables in Erlang, but readable top to bottom.
+You will see pipes everywhere; they are the ecosystem's house style.
+
+## 2.6 Quick Reference: Keyword Mapping
+
+| Erlang | Elixir | Notes |
+|--------|--------|-------|
+| `module` | `defmodule` | |
+| `export` | public by default | Use `defp` for private |
+| `import` / `include` | `import` / `alias` / `require` | More granular, no headers |
+| `define` | `@attribute` | Module attributes |
+| `if` / `case` / `receive` | `if` / `case` / `receive` | Similar |
+| `fun(X) -> ... end` | `fn x -> ... end` | |
+| `begin` / `end` | `do` / `end` | |
+| `;` clause separator | none | Clauses separated by pattern |
+| `.` terminator | none | Line-based |
+| `=` match | `=` match | Same operator, same semantics |
+| `record` | `defstruct` | Structs are checked maps |
+| `try/catch/after` | `try/rescue/catch/after` | `rescue` for exceptions |
+| atoms `'my_atom'` | `:my_atom` | Same runtime representation |
+| `"string"` (list of ints) | `"string"` (UTF-8 binary!) | See gotchas below |
+
+## 2.7 Gotchas Specific to Erlang Developers
+
+Each gotcha below has bitten every migrating Erlang dev at least once —
+better here than in production.
+
+**1. Strings are binaries by default.**
+
+This is THE gotcha. The word `"string"` means opposite things:
+
+```mermaid
+flowchart TD
+    Q{"double or single quotes?"}
+    Q -->|"\"abc\""| BIN["UTF-8 BINARY<br/><<97, 98, 99>><br/>Elixir's default \"string\"<br/>≈ Erlang <<\"abc\">>"]
+    Q -->|"'abc' or ~c\"abc\""| CL["CHARLIST<br/>[97, 98, 99]<br/>list of codepoints<br/>≈ Erlang \"abc\""]
+```
+
+```elixir
+iex> byte_size("abc")          # binary: size in bytes
+3
+iex> "abc" == <<"abc">>
+true
+iex> 'abc' ++ [100]            # charlist: plain list ops work
+'abcd'
+```
+
+Charlists exist mainly for Erlang interop (some OTP APIs want them) — reach
+for `~c""` when you need them explicitly.
+
+**2. No semicolons or dots.** Commas separate arguments; newlines separate
+expressions within blocks. Clause sequences are just consecutive heads.
+
+**3. Named function calls need parentheses** (`add(1, 2)`), while zero-arity
+ones often don't (`self()` works, so does `Node.self`). Ambiguous-looking
+calls without parens trigger compiler warnings now — keep parens except
+for well-known zero-arity reads.
+
+**4. Module names are CamelCase aliases**, resolved at compile time. And the
+escape hatch always works: `:gen_server.start_link(...)` — full Erlang
+interop is direct, atoms-and-all.
+
+**5. `=` is always a match operator.** There is no rebinding — same
+single-assignment model as Erlang. `x = x + 1` rebinds via matching against
+an expression, but inside patterns, use pinning:
+
+```elixir
+iex> expected = :ok
+iex> {:ok, actual} = {:error, :timeout}    # MatchError — good!
+iex> case result do
+...>   ^expected -> :matched               # ^ pins: match AGAINST value
+...>   _ -> :other                         # (without ^, expected would REBIND!)
+...> end
+```
+
+**6. Keyword lists vs maps.** Two key-value structures with different rules —
+choose by properties, not habit:
+
+```mermaid
+flowchart TD
+    Q{"what do you need?"} --> O["ordered · duplicate keys allowed<br/>keys are atoms · optional-arg style"] --> KL["KEYWORD LIST<br/>[a: 1, a: 2, b: 3]<br/>Keyword module"]
+    Q --> M["unique keys · arbitrary key terms<br/>fast lookup · pattern-matchable"] --> MAP["MAP<br/>%{a => 1} or %{a: 1}<br/>Map module"]
+```
+
+```elixir
+iex> [a: 1, a: 2, b: 3]           # keyword list: duplicates fine — options rely on this
+[a: 1, a: 2, b: 3]
+iex> %{a: 1} == [{:a, 1}]         # map ≠ keyword list — different types!
+false
+iex> Keyword.get([a: 1, b: 2], :a)
+1
+```
+
+Options arguments (`def f(opts \\ [])`) are keyword lists by ecosystem
+convention; anything needing pattern matching or uniqueness is a map.
+
+**7. `/` returns floats; `div`/`rem` for integers** (§2.4).
+
+**8. Structural comparison everywhere.** `<`, `>`, `min/max` compare raw
+terms using the BEAM term order (Ch 01 §1.5) — so `"b" < :atom` is `false`
+(bitstrings sort after everything) and sorting mixed types follows VM rules,
+not domain rules. For domain-aware ordering, types ship semantic
+comparators — e.g. `Date.compare/2`, `Enum.sort(dates, Date)`.
+
+**9. Charlist or binary? Decide at the API boundary.**
+
+Both represent text; the choice falls out of who consumes it:
+
+```elixir
+iex> "ab" <> "cd"                   # binaries concatenate with <>
+"abcd"
+iex> ~c"ab" ++ ~c"cd"               # charlists concatenate with ++
+'abcd'
+iex> String.codepoints("héllo")     # the String module = UTF-8 binaries
+["h", "é", "l", "l", "o"]
+```
+
+Default to binaries — the whole Elixir ecosystem (Phoenix, Ecto, `String`)
+speaks UTF-8 binaries. Reach for charlists only where OTP demands them:
+some `:code`, `:file`, and port-facing APIs predate binaries, and older
+Erlang libraries may hand you one back. Use `~c"..."` literals or
+`to_charlist/1` at the boundary and convert immediately; inside your own
+modules, one representation — binaries — wins.
+
+### Kernel Is the Default Environment
+
+Everything above lives in the `Kernel` module — Elixir's default environment.
+Its functions and macros are **auto-imported**: you never write
+`Kernel.if/2`. Two consequences worth knowing:
+
+```elixir
+# Don't like a built-in? Exclude it per module:
+import Kernel, except: [if: 2]
+
+# Special forms (defmodule, def, fn, quote, case, =, ::, <<>>, alias,
+# import, require...) live in Kernel.SpecialForms: always imported,
+# can NEVER be excluded or overridden — they *are* the language.
+```
+
+The rest of the standard library builds outward in groups (per the Kernel
+docs): **built-in type modules** (`Atom`, `Map`, `List`, `Process`...),
+**derived data types** (`Date`, `Keyword`, `Range`, `MapSet`, `Regex`...),
+**system modules** (`IO`, `File`, `Path`, `System`), **protocols**
+(`Enumerable`, `Inspect`, `String.Chars`...) and **process abstractions**
+(`Agent`, `Task`, `GenServer`, `Supervisor`, `Registry`). Chapter 5 covers
+that last group.
+
+## 2.8 A Complete Translation, End to End
+
+Pull the dictionary together with one bounded stack. First in Erlang:
+
+```erlang
+-module(stack).
+-export([new/0, push/2, pop/1]).
+
+new() -> [].
+
+push(Item, Stack) -> [Item | Stack].
+
+pop([]) -> {error, empty};
+pop([Top | Rest]) -> {ok, Top, Rest}.
+```
+
+Same program in Elixir — notice every line pairing with its neighbor:
+
+```elixir
+defmodule Stack do
+  def new, do: []
+
+  def push(item, stack), do: [item | stack]
+
+  def pop([]), do: {:error, :empty}
+  def pop([top | rest]), do: {:ok, top, rest}
+end
+```
+
+```elixir
+iex> s = Stack.push(Stack.push(Stack.new(), 1), 2)
+[2, 1]
+iex> {:ok, value, _rest} = Stack.pop(s)
+{:ok, 2, [1]}
+iex> value
+2
+iex> Stack.pop([])
+{:error, :empty}
+```
+
+No pipes in that construction, deliberately: `push` takes its data second,
+so a chain like `Stack.new() |> Stack.push(1)` would feed the empty list
+into the *item* slot. The first-argument convention behind `|>` (§2.5) is
+an Enum-family design choice, not a language rule.
+
+Hold onto this pairing habit: read Elixir, mentally render the Erlang,
+spot-check against the compiler. Within a week the middle step goes silent
+and you are simply reading code.
+
+## Explore More
+
+- [Kernel docs](https://hexdocs.pm/elixir/Kernel.html) — read once
+  end-to-end; it IS the language surface
+- [Syntax reference](https://hexdocs.pm/elixir/syntax-reference.html) —
+  the complete grammar in one page
+- [Sigils guide](https://hexdocs.pm/elixir/sigils.html) — every sigil
+  explained with examples
+- Exercise: take a real `.erl` module from your codebase and translate it
+  using only §2.6's table — then run both and diff behaviors (they should be
+  identical modulo the gotchas above)
+
+## Checkpoint
+
+1. Translate `-record(state, {pid, count = 0}).` plus one accessor into Elixir.
+2. Rewrite a three-deep nested `lists:` chain using pipes.
+3. What does `"abc"` evaluate to at the BEAM level? And `'abc'`?
+4. How do you call `lists:max/1` from Elixir?
+5. What does `10 / 4` return? And how do you get `2` instead?
+6. Which two values are falsy, and which operator would raise on them as
+   left-hand side: `&&` or `and`?
+
+<details><summary>Answers</summary>
+
+1. `defmodule State do @enforce_keys [:pid] defstruct [:pid, count: 0] end`;
+   accessor: `def get_count(%State{count: c}), do: c`.
+2. `1..10 |> Enum.filter(&(&1 > 5)) |> Enum.map(&(&1 * 2)) |> Enum.sum()`
+3. `"abc"` is a UTF-8 binary (`<<97, 98, 99>>`); `'abc'` is a charlist
+   (`[97, 98, 99]`) — what Erlang calls a string.
+4. `:lists.max(list)` — any Erlang module is callable as `:module.fun(args)`.
+5. `10 / 4` returns `2.5`; `/` always returns floats (raises on zero).
+   Integer division: `div(10, 4)` → `2`.
+6. `false` and `nil`. The strict operator `and` raises `BadBooleanError`
+   given a non-boolean; `&&` accepts any truthy/falsy value.
+</details>
+
+**Next:** [Chapter 3 — Tooling: From rebar3 to Mix](03-tooling-from-rebar3-to-mix.md)

@@ -1,0 +1,334 @@
+# Chapter 7 — Gradual Typing
+
+Erlang gave you Dialyzer's success typings. Elixir is now building something
+more ambitious: a **set-theoretic, gradual type system** built into the
+compiler — inference first, annotations optional. Requires Elixir **1.19+**
+(gradual typing ships in the 1.20 line; verified against **1.20.3**). The
+official "Typespecs reference" page documents the annotation syntax; this
+chapter focuses on the workflow.
+
+## 7.1 Set-Theoretic Types in One Minute
+
+Traditional type systems ask: "What single named type is this value?"
+
+Set-theoretic typing asks: "What *set* of values can this expression
+represent?" Sets compose with standard operations:
+
+```text
+A ∪ B       union           (integer() or binary())
+A ∩ B       intersection    (a map that has :id AND is not nil)
+¬A          negation        (anything except nil)
+A \ B       difference      (integer minus {0})
+```
+
+This models real data shapes directly and describes relationships between
+values — not just categories.
+
+### Set Operations in the Wild
+
+You already reason this way in Erlang — the vocabulary is new, the algebra
+is not:
+
+| Construct | Set reading |
+|-----------|-------------|
+| `integer() \| binary()` in a spec | union — accept either set |
+| Guard `is_integer(x)` on a clause | intersection — narrows the input set |
+| Multiple function clauses | union of each clause's accepted input set |
+| `:error \| {:ok, t}` | tagged disjoint union — same convention as Erlang |
+
+Negation is the operation Dialyzer never gave you directly. The checker
+uses complements internally to justify exclusions — when it reports that a
+value "cannot be `nil`" at a call site, it derived `¬nil` from the paths
+reaching there. User-facing syntax today stays conservative: unions via
+`|`, refinement via guards and pattern matches.
+
+## 7.2 Gradual Means You Adopt It by Doing Nothing
+
+The codebase splits into zones that coexist:
+
+```mermaid
+flowchart TD
+    EXIST["Existing Elixir code<br/>(untyped, unchanged)"] --> DYN["dynamic() zone\lchecker treats values as unknown\l"]
+    EXIST --> PREC["more precisely described code\linferred types · optional @specs"]
+    DYN --> SAME["same ecosystem · same compile step<br/>no separate analysis pass"]
+    PREC --> SAME
+```
+
+- Untyped code keeps working; its values are typed `dynamic()`.
+- The checker **infers** types from your code without annotations.
+- It reports only **verified bugs** — inputs guaranteed to fail at runtime if
+  executed.
+- Add annotations where you want stronger guarantees.
+
+## 7.3 Seeing It Work
+
+The repo contains runnable demos in `examples/gradual_example/`. Run:
+
+```bash
+cd examples/gradual_example
+mix deps.get
+mix compile      # watch the type-checker report violations
+```
+
+**Example 1 — inferred union flows into an impossible call:**
+
+```elixir
+defmodule GradualExample.Example1 do
+  def percentage_or_error(value) when is_integer(value) do
+    value_or_error =
+      if value > 1 do
+        value            # integer branch
+      else
+        "not well"       # binary branch → value_or_error: integer() or binary()
+      end
+
+    if value > 1 do
+      value_or_error / 100
+    else
+      String.upcase(value_or_error)
+    end
+  end
+
+  def input(string) when is_binary(string) do
+    percentage_or_error(string)   # ← binary() into integer()-only function
+  end
+end
+```
+
+`mix compile` output (excerpt):
+
+```text
+warning: incompatible types given to percentage_or_error/1:
+    percentage_or_error(string)
+given types:
+    binary()
+but expected one of:
+    integer()
+where "string" was given the types:
+    # type: binary()
+    # from: lib/example1.ex:20:13
+    string
+type warning found at:
+    │
+ 21 │     percentage_or_error(string)
+```
+
+Note what happened: **no annotations anywhere**, yet the checker knew
+`percentage_or_error/1`'s guard restricts it to `integer()` and caught the
+caller passing `binary()`.
+
+**Example 2 — literal atoms as singleton types:**
+
+```elixir
+defmodule GradualExample.Example2 do
+  def sum(a, b), do: get(a) + get(b)
+
+  def get(:a), do: 1
+  def get(:b), do: {:ok, 3}
+
+  def run, do: sum(:a, :b)   # get(:b) returns {:ok, 3} → + on a tuple
+end
+```
+
+```text
+warning: incompatible types given to sum/2:
+    sum(:a, :b)
+given types:
+    :a, :b
+but expected one of:
+    :a, :a
+```
+
+Each atom literal is its own singleton type, so clause coverage is tracked
+precisely.
+
+**Example 3 — case exhaustiveness through inferred return sets:**
+
+```elixir
+defmodule GradualExample.Example3 do
+  def num_to_descr(num) do
+    case num do
+      1 -> :one
+      2 -> :two
+      _ -> :many
+    end
+  end
+
+  def print(num) do
+    case num_to_descr(num) do
+      :zero -> IO.puts("zero")     # ← unreachable: :zero not in result set
+      x -> IO.puts("Other: #{x}")
+    end
+  end
+end
+```
+
+### Reading a Diagnostic Like a Provenance Trail
+
+The Example 1 warning deserves a slow read — every section is a fact the
+checker proved:
+
+```text
+given types:         binary()       ← what flowed INTO the call
+but expected one of: integer()      ← the callee's guard-derived contract
+where "string" was given the types:
+    # from: lib/example1.ex:20:13   ← where that value was born
+    string
+```
+
+This is the structural difference from Dialyzer output: instead of a bare
+"spec is a supertype of the success typing", you get a flow trace —
+declaration site, definition site, call site — across module boundaries.
+When a warning appears, the interesting question is rarely *why* but *which
+upstream branch leaked the wrong type in*, and the `from:` lines answer it.
+
+### Match Expressions Refine, Not Just Consume
+
+Patterns and guards work symmetrically: branches produce unions going out,
+patterns narrow types coming in.
+
+```elixir
+defmodule Shapes do
+  def describe(shape) do
+    case shape do
+      {:circle, r} -> {:round, r}      # narrowed to {:circle, integer()}
+      {:rect, w, h} -> {:box, w * h}   # narrowed to {:rect, _, _}
+      other -> {:unknown, other}       # whatever remains of the union
+    end
+  end
+end
+```
+
+A verified warning appears only when *every* path into a call fails. A
+caller passing `{:circle, 1}` lets the checker know `describe/1` returns
+`{:round, 1}` exactly — singletons propagate — so a downstream
+`String.length/1` on that result is provably fatal: reported. A caller
+passing an untyped variable contributes `dynamic()`: silent, because
+failure cannot be proven.
+
+## 7.4 Dialyzer Comparison for Erlang Developers
+
+| Aspect | Dialyzer | Elixir gradual set-theoretic types |
+|--------|----------|------------------------------------|
+| Analysis | Success typing (post-hoc tool) | Built into `mix compile` |
+| Baseline | Whole program | Per-module opt-in; `dynamic()` elsewhere |
+| Annotations | `-spec` (optional specs) | Typespecs + new type syntax, optional |
+| False positives | Known issue with success typing | Reports only verified failures |
+| Contracts across modules | Specs | Inferred signatures + specs |
+
+Keep using Dialyzer during migration — they complement each other. Over time,
+the built-in checker becomes primary because it runs on every compile with no
+separate PLT build step.
+
+### Why Success Typings and Gradual Checks Disagree
+
+Dialyzer computes a **success typing**: for each function, the set of
+arguments for which execution cannot crash, derived optimistically from
+the whole program. Optimistic means assumptions — code that *looks* dead
+is assumed reachable, so contradictions sometimes surface as warnings that
+blame correct code. The gradual checker inverts the contract: report only
+when failure follows from the types on **every admitted path**, otherwise
+stay silent (`dynamic()` absorbs doubt). Fewer guarantees, near-zero noise.
+
+```erlang
+%% Dialyzer's world: optional specs, whole-app analysis, a PLT to build.
+-spec percentage(number()) -> number().
+percentage(X) -> X / 100.
+
+%% dialyzer --plt ~/.dialyzer_plt --succ_typings myapp
+```
+
+During migration the two disagree productively: Dialyzer finds latent bugs
+in zones the gradual checker still treats as `dynamic()`, while the
+compiler catches regressions on every build in zones you have tightened.
+
+## 7.5 Adoption Playbook (Step-by-Step)
+
+1. Upgrade to Elixir 1.20+ (`mise use elixir 1.20`, asdf, etc.).
+2. Run `mix compile --warnings-as-errors` in CI to freeze current state.
+3. Read each type warning; fix genuine bugs immediately (they're verified).
+4. Annotate public boundaries of core modules first (`@spec` + typed args).
+5. Tighten gradually inward; leave glue/UI layers `dynamic()` longest.
+
+A first annotation, showing the new type syntax alongside classic typespecs:
+
+```elixir
+defmodule Percentage do
+  @type result :: {:ok, number()} | {:error, String.t()}
+
+  # Guards refine parameter types — the checker reads them:
+  @spec of(integer()) :: float() | no_return()
+  def of(value) when is_integer(value) and value >= 0 do
+    value / 100          # ← always a float; `/` returns floats (Ch 02)
+  end
+end
+```
+
+> The exciting part is not "Elixir becomes Java/C#." It is stronger
+> compile-time reasoning while preserving dynamic style.
+
+### Typed Structs and Opaque Boundaries
+
+Struct types use the familiar `%Module{}` syntax; `@opaque` hides the
+representation exactly as `-opaque` does in Erlang headers:
+
+```elixir
+defmodule Account do
+  @enforce_keys [:id]
+  defstruct [:id, :balance]
+
+  @type t :: %__MODULE__{id: String.t(), balance: number()}
+end
+
+defmodule Ledger do
+  @opaque t :: {:ledger, list(Account.t())}
+end
+```
+
+Callers type against `Account.t()` and `Ledger.t()`; only `Ledger` may
+pattern-match the tuple inside — the same information-hiding contract you
+know from Erlang's `-opaque`.
+
+### Freezing the Baseline in CI
+
+```bash
+# CI excerpt — fail the build on any new type warning:
+mix compile --warnings-as-errors
+mix test
+```
+
+Pair this with the playbook above: today's clean compile becomes
+tomorrow's contract. New warnings block merges; legacy `dynamic()` zones
+tighten at your own pace, module by module, starting with pure domain
+logic where inference is strongest.
+
+## Explore More
+
+- [Typespecs reference](https://hexdocs.pm/elixir/typespecs.html) —
+  annotation syntax including the new set-theoretic forms
+- [Gradual set-theoretic types](https://hexdocs.pm/elixir/gradual-set-theoretic-types.html) —
+  the official design page; read the "type inference" section twice
+- `examples/gradual_example/` in this repo — break it on purpose: change a
+  guard, watch the checker trace exactly where the incompatible type flows from
+- [Dialyzer docs](https://www.erlang.org/doc/apps/dialyzer) — for comparison;
+  keep both running during migration (§7.4)
+- Exercise idea: take one of your pure modules, delete nothing, and count how
+  many verified warnings plain `mix compile` surfaces on Elixir 1.20+
+
+## Checkpoint
+
+1. What does `dynamic()` mean and where does it come from?
+2. Why are reported warnings trustworthy?
+3. What's the cheapest first step to benefit today?
+
+<details><summary>Answers</summary>
+
+1. The type of all untyped values — anything not yet constrained; gradual
+   typing's escape hatch that lets typed and untyped zones interoperate.
+2. They represent inputs guaranteed to raise/fail at runtime if executed —
+   no speculative warnings.
+3. Upgrade to 1.20+ and just run `mix compile` — inference starts finding
+   bugs in existing untyped code with zero changes.
+</details>
+
+**Next:** [Chapter 8 — The Compilation Model](08-the-compilation-model.md)
