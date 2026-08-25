@@ -62,12 +62,14 @@ flowchart TD
 
 ## 7.3 Seeing It Work
 
-The repo contains runnable demos in `examples/gradual_example/`. Run:
+Sixty seconds, zero annotations. Create a scratch project and paste the
+examples below into `lib/`:
 
 ```bash
-cd examples/gradual_example
-mix deps.get
-mix compile      # watch the type-checker report violations
+mix new typing_demo
+cd typing_demo
+# write Example 1 to lib/example1.ex …
+mix compile      # watch the type-checker report the violation
 ```
 
 **Example 1 — inferred union flows into an impossible call:**
@@ -308,7 +310,7 @@ logic where inference is strongest.
   annotation syntax including the new set-theoretic forms
 - [Gradual set-theoretic types](https://hexdocs.pm/elixir/gradual-set-theoretic-types.html) —
   the official design page; read the "type inference" section twice
-- `examples/gradual_example/` in this repo — break it on purpose: change a
+- the `typing_demo` scratch project from §7.3 — break it on purpose: change a
   guard, watch the checker trace exactly where the incompatible type flows from
 - [Dialyzer docs](https://www.erlang.org/doc/apps/dialyzer) — for comparison;
   keep both running during migration (§7.4)

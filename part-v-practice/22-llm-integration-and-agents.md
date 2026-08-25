@@ -1,4 +1,4 @@
-# Chapter 21 — LLM Integration & Agents
+# Chapter 22 — LLM Integration & Agents
 
 LLM inference doesn't mean rewriting your application outside the BEAM. The
 winning architecture: **BEAM orchestrates; a specialized runtime computes.**
@@ -77,7 +77,7 @@ defmodule LLM do
   end
 
   defp complete_nx(_prompt, _opts) do
-    # Bumblebee.Text.generation serving started locally (Ch 19)
+    # Bumblebee.Text.generation serving started locally (Ch 20)
     {:ok, "nx-based response"}
   end
 end
@@ -111,7 +111,7 @@ end
 ```
 
 An HTTP adapter wraps the Req code above; local inference wraps
-`Nx.Serving` (Ch 19). Selection becomes configuration, not code:
+`Nx.Serving` (Ch 20). Selection becomes configuration, not code:
 
 ```elixir
 # config/test.exs — no sockets in CI
@@ -266,14 +266,49 @@ not just per attempt. Four guardrails worth bolting on early:
   for a cooldown, then probe); replay a golden set via Oban to gate every
   prompt change.
 
+### Zero-Shot Intent Routing: Classify Before You Generate
+
+The cheapest request is the one that never needs generation. A zero-shot
+classifier routes utterances to handlers using labels that are *data* —
+no training run, no redeploy when the taxonomy changes:
+
+```elixir
+{:ok, model_info} = Bumblebee.load_model({:hf, "facebook/bart-large-mnli"})
+{:ok, tokenizer} = Bumblebee.load_tokenizer({:hf, "facebook/bart-large-mnli"})
+
+labels = ["New booking", "Update booking", "Cancel booking", "Refund", "Complaint"]
+
+serving = Bumblebee.Text.zero_shot_classification(model_info, tokenizer, labels)
+
+Nx.Serving.run(serving, "I need a room with two beds for tomorrow")
+#=> %{predictions: [%{label: "New booking", score: 0.92}, ...]}
+```
+
+Mechanically this is natural-language inference: the input becomes the
+premise, each label becomes a "This text is about {label}" hypothesis, and
+entailment scores are normalized across labels — one forward pass per
+label, ~400M params, no fine-tuning ever. Three integration rules:
+
+1. **Gate on confidence** — route argmax only above a calibrated threshold;
+   below it, fall through to the LLM or a human queue.
+2. **Labels are config** — add `"Flight status"` by appending one string;
+   version the label list like any interface contract.
+3. **Compose with the agent loop (§22.7)** — classification is the decider's
+   first stage: known intents dispatch straight to tools; open-ended text
+   escalates to full generation.
+
+Pair with Ch 20 §20.7's MiniLM embeddings when routing needs semantic
+similarity rather than fixed labels — same serving pattern, vector outputs,
+brute-force ranking until pgvector earns its keep.
+
 ## 21.5 A Complete RAG Pipeline
 
-Every step runs on the boundary discipline from Ch 17:
+Every step runs on the boundary discipline from Ch 18:
 
 ```elixir
 defmodule RAGPipeline do
   @doc """
-  1. Embed query        (Nx + EXLA/EMLX — Ch 19 text_embedding)
+  1. Embed query        (Nx + EXLA/EMLX — Ch 20 text_embedding)
   2. Vector search      (Postgres + pgvector / Redis)
   3. Retrieve docs      (Ecto — Ch 11)
   4. Generate answer    (LLM via Port/HTTP — this chapter)
@@ -488,12 +523,12 @@ restarts a wedged loop, and `:sys` traces every transition.
 - [Req docs](https://hexdocs.pm/req/Req.html) — streaming responses
   (`into: :self`), retries, and step instrumentation
 - [Instructor](https://hexdocs.pm/instructor/) — structured outputs via Ecto
-  schemas with automatic retry/validation (§21.6)
+  schemas with automatic retry/validation (§22.6)
 - [Jido](https://hexdocs.pm/jido/) — OTP-native agent framework; read its
-  supervision strategy against §21.7's hand-rolled version
+  supervision strategy against §22.7's hand-rolled version
 - [pgvector](https://github.com/pgvector/pgvector) — the Postgres side of the
   RAG pipeline; pair with Ch 11's Ecto knowledge
-- Exercise idea: extend §21.5's RAGPipeline with real pgvector retrieval —
+- Exercise idea: extend §22.5's RAGPipeline with real pgvector retrieval —
   embed documents at write time with an Oban worker, query-time top-k in
   Ecto, stream answers through a LiveView
 
@@ -512,4 +547,4 @@ restarts a wedged loop, and `:sys` traces every transition.
    Web: LiveView streaming to the user.
 </details>
 
-**Next:** [Chapter 22 — Architecture Philosophy](22-architecture-elixir-vs-go.md)
+**Next:** [Chapter 23 — Architecture Philosophy](23-architecture-philosophy.md)

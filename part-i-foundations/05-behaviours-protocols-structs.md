@@ -231,7 +231,7 @@ Any fallback weakens the "unknown type = bug" signal; reserve it for
 universal semantics, not domain operations.
 
 The same dispatch-on-data idea extends across the ecosystem: Nx's
-`Nx.Container` (Ch 16), Phoenix's HTML-safety protocol, JSON encoders — all
+`Nx.Container` (Ch 17), Phoenix's HTML-safety protocol, JSON encoders — all
 `defprotocol` + `defimpl`.
 
 ### Four Protocols, Implemented Live
@@ -510,4 +510,4 @@ def encode(term), do: :erlang.term_to_binary(term)
    through it (`List.Chars` is its charlist sibling).
 </details>
 
-**Next:** [Chapter 6 — Metaprogramming & DSLs](../part2-language/06-metaprogramming-and-dsls.md)
+**Next:** [Chapter 6 — Metaprogramming & DSLs](../part-ii-language/06-metaprogramming-and-dsls.md)

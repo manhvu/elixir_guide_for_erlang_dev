@@ -136,6 +136,92 @@ end
 CallerMod.go()             #=> 42
 ```
 
+### bind_quoted & unquote_splicing: The Injection Toolkit
+
+Two mechanics appear in every serious macro (including the Validator DSL
+in §6.3) and deserve their own pass before you meet them in the wild.
+
+**`bind_quoted:` solves double evaluation.** Splicing the same argument AST
+twice evaluates it twice at the call site:
+
+```elixir
+defmodule Twice do
+  # BAD: x's AST spliced twice → caller's expression runs twice
+  defmacro twice_bad(x),  do: quote(do: unquote(x) + unquote(x))
+
+  # GOOD: bind_quoted evaluates x ONCE, binds the result under x,
+  #       and disables bare unquote inside this quote block
+  defmacro twice_good(x), do: quote(bind_quoted: [x: x], do: x + x)
+end
+
+require Twice
+side_effect = fn -> IO.puts("evaluated!"); 21 end
+
+Twice.twice_bad(side_effect.())    # prints "evaluated!" twice → 42
+Twice.twice_good(side_effect.())   # prints "evaluated!" once  → 42
+```
+
+The `bind_quoted: [x: x]` form means "evaluate the *outer* `x` once at
+macro-expansion time, inject the result as a hygienic variable named `x`."
+That disabling of stray `unquote` is deliberate — mixing both mechanisms in
+one quote is how subtle expansion bugs happen; if you truly need both, opt
+back in with `quote unquote: true, bind_quoted: [...]`.
+
+**`unquote_splicing:` splats a list of AST nodes into an argument list** —
+the difference between inserting one node and many:
+
+```elixir
+defmodule MyDef do
+  defmacro deflogged(name, args, do: body) do
+    quote do
+      def unquote(name)(unquote_splicing(args)) do   # ← args become the
+        IO.puts("-> #{unquote(name)}")               #   parameter list
+        unquote(body)
+      end
+    end
+  end
+end
+
+defmodule Demo do
+  require MyDef
+  MyDef.deflogged :double, [x], do: x * 2
+end
+
+Demo.double(21)          #=> prints "-> double", returns 42
+```
+
+Without the splice, `def f([x])` would define a one-argument function whose
+parameter is a literal list. With it, `[x]` becomes the parameter list
+`(x)`.
+
+Re-reading §6.3's Validator with these eyes: `field/2` records through
+`bind_quoted`, and `__before_compile__` builds its clause list then splices
+it with `unquote_splicing(clauses)` ahead of the fallback clause. There is
+no third mechanism to learn for reading most library macros.
+
+### Debugging Your Expansions
+
+Three moves cover 95% of macro debugging:
+
+```elixir
+iex> ast = quote do: if List.first([1]), do: :yes
+iex> ast |> Macro.expand_once(__ENV__) |> Macro.to_string() |> IO.puts()
+case(List.first([1])) do
+  x when x in [false, nil] -> nil
+  _ -> :yes
+end
+
+# Peek INSIDE a macro while it expands — plain IO.puts at compile time:
+defmacro loud(x) do
+  IO.puts("expanding with: #{Macro.to_string(x)}")
+  quote(do: unquote(x))
+end
+```
+
+`Macro.expand_once/2` performs one expansion step against your environment;
+`Macro.to_string/1` renders any AST back into readable code. Expand,
+print, read — no debugger required.
+
 ## 6.3 Why the Ecosystem Looks Like It Does
 
 Metaprogramming pipeline feeding major libraries:
@@ -449,6 +535,7 @@ Elixir libraries grow syntax callers opt into line by line.
 3. How does Ecto validate queries early?
 4. What is the shape of an AST node for `1 + 2`?
 5. Which two special forms handle macro hygiene?
+6. Why does `bind_quoted` exist, and what does it disable inside its quote?
 
 <details><summary>Answers</summary>
 
@@ -460,6 +547,10 @@ Elixir libraries grow syntax callers opt into line by line.
 4. A 3-tuple `{:+, metadata, [1, 2]}` — operator, metadata, arguments.
 5. `var!/1` (escape a variable binding) and `alias!/1` (resolve an alias at
    the expansion site).
+6. It evaluates the argument once at expansion time and injects the result —
+   avoiding double evaluation when the same AST is spliced more than once.
+   Inside a `bind_quoted` block, bare `unquote` is disabled (opt back in
+   with `unquote: true`).
 </details>
 
 **Next:** [Chapter 7 — Gradual Typing](07-gradual-typing.md)

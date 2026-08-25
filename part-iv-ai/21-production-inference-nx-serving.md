@@ -1,9 +1,9 @@
-# Chapter 20 — Production Inference: Nx.Serving
+# Chapter 21 — Production Inference: Nx.Serving
 
 `Nx.Serving` provides batched, concurrent inference — and it is a plain OTP
 process tree, so everything you know about supervision applies. This chapter
-covers the API, then walks through the repo's complete production app:
-`examples/mnist_phoenix/`.
+covers the API, then assembles a complete production blueprint — an MNIST
+serving Phoenix app — module by module.
 
 ## 20.1 Why Batching Matters
 
@@ -33,7 +33,7 @@ batch holds 1 or 32 items (true until the accelerator saturates):
 batches fill instantly and the timeout never binds; idle systems pay the
 full window per request. Practical calibration — timeout at a fraction of
 your latency budget, size near observed concurrency, raise size only while
-telemetry (§20.2) shows batches filling early. And batching is not always
+telemetry (§21.2) shows batches filling early. And batching is not always
 a win: rare, latency-bound calls (a nightly cron job) gain nothing from
 waiting for company.
 
@@ -87,7 +87,7 @@ for result <- stream do
 end
 ```
 
-Built for token-by-token LLM output (Ch 19's `stream: true`) and any
+Built for token-by-token LLM output (Ch 20's `stream: true`) and any
 generation long enough that partial results keep callers alive.
 
 | Option | Meaning |
@@ -108,23 +108,28 @@ Telemetry: `[:nx, :serving, :batch_size]`, `[:nx, :serving, :latency]` —
 attach handlers for dashboards. Multiple models = multiple named servings.
 Scale horizontally behind a load balancer.
 
-## 20.3 Case Study: `examples/mnist_phoenix`
+## 20.3 Case Study: A Production MNIST Serving App
 
-A complete Phoenix app that trains an Axon MLP, persists weights, and serves
-predictions through `Nx.Serving`. Run it first:
+The blueprint: a Phoenix app that trains an Axon MLP via a mix task,
+persists weights, and serves predictions through a supervised `Nx.Serving`.
+Assemble it from parts you already know:
 
 ```bash
-cd examples/mnist_phoenix
-mix setup
-mix mnist.train --epochs 10        # trains + saves to priv/models/
-# mix mnist.retrain --epochs 5     # continue from saved model
-
-mix phx.server                     # http://localhost:4000 → draw a digit
+mix phx.new mnist_phoenix --live
+cd mnist_phoenix
+# add deps: {:axon, "~> 0.8"}, {:exla, "~> 0.13"}, {:scidata, "~> 0.1"}
 ```
 
-Programmatic API too:
+Four ML modules carry the entire design — `ML.Model` is Ch 19 in module
+form; the other three apply §21.2 to real lifecycle concerns. Once running,
+the interfaces look like this:
 
 ```bash
+mix mnist.train --epochs 10        # trains + saves weights to priv/models/
+# mix mnist.retrain --epochs 5     # continue from the saved model
+
+mix phx.server                     # http://localhost:4000 → draw a digit
+
 curl -X POST http://localhost:4000/api/predict \
   -H 'content-type: application/json' \
   -d '{"image":"<base64-encoded-784-byte-image>"}'
@@ -162,7 +167,7 @@ flowchart TD
 
 **`ML.Model`** — pure model definition & data prep (`Axon.input → dense →
 dropout → dense → softmax`; MNIST download/normalize/one-hot; `train`,
-`evaluate`, `build_predict_fn`). Same content as Ch 18, in module form.
+`evaluate`, `build_predict_fn`). Same content as Ch 19, in module form.
 
 **`ML.Persistence`** — saves `Axon.ModelState` to `priv/models/` via
 `:erlang.term_to_binary`, with explicit encode/decode for tensors:
@@ -290,14 +295,14 @@ maps back to material above:
 
 | Concern | Question | Reference |
 |---------|----------|-----------|
-| Supervision | Serving a supervised child with sane shutdown? | §20.2 |
-| Degradation | Missing/corrupt model file degrades, not crashes? | §20.3 |
-| Shapes | Input validated at the boundary (rank, dtype, size)? | §20.3 |
-| Batching | Size/timeout match measured traffic, not guesses? | §20.1 |
-| Observability | batch_size/latency telemetry attached? | §20.3 |
-| Warmup | Readiness gating absorbs first-call compilation? | §20.3 |
-| Artifacts | Weights versioned and pinned beside the release? | §20.3 |
-| Backend | Platform selection centralized and reviewable? | Ch 17 |
+| Supervision | Serving a supervised child with sane shutdown? | §21.2 |
+| Degradation | Missing/corrupt model file degrades, not crashes? | §21.3 |
+| Shapes | Input validated at the boundary (rank, dtype, size)? | §21.3 |
+| Batching | Size/timeout match measured traffic, not guesses? | §21.1 |
+| Observability | batch_size/latency telemetry attached? | §21.3 |
+| Warmup | Readiness gating absorbs first-call compilation? | §21.3 |
+| Artifacts | Weights versioned and pinned beside the release? | §21.3 |
+| Backend | Platform selection centralized and reviewable? | Ch 18 |
 
 The meta-point for Erlang practitioners: none of this is novel machinery.
 It is `gen_server` etiquette, supervisor hygiene, and telemetry discipline —
@@ -310,13 +315,12 @@ an API, production AI stops feeling special.
   servings, process options, and the full telemetry event list
 - [`Nx.Batch`](https://hexdocs.pm/nx/Nx.Batch.html) — concatenate vs pad,
   per-batch compilation keys
-- `examples/mnist_phoenix/` in this repo — read the four ML modules against
-  §20.3's lessons, then break one on purpose (delete a model file) to watch
-  graceful degradation work
+- Build the §21.3 blueprint yourself, then break one piece on purpose
+  (delete a model file) to watch graceful degradation work
 - [Telemetry guide](https://hexdocs.pm/telemetry/) — wire
   `[:nx, :serving, :latency]` into a LiveDashboard chart
-- Exercise idea: add a probabilities endpoint to mnist_phoenix — return all
-  ten logits after softmax instead of only the argmax digit
+- Exercise idea: add a probabilities endpoint to your blueprint app — return
+  all ten logits after softmax instead of only the argmax digit
 
 ## Checkpoint
 
@@ -333,4 +337,4 @@ an API, production AI stops feeling special.
    supervision children (or ServingManager), call `batched_run(OtherName, ...)`.
 </details>
 
-**Next:** [Chapter 21 — LLM Integration & Agents](../part5-practice/21-llm-integration-and-agents.md)
+**Next:** [Chapter 22 — LLM Integration & Agents](../part-v-practice/22-llm-integration-and-agents.md)

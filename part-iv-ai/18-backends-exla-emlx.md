@@ -1,4 +1,4 @@
-# Chapter 17 — Backends: EXLA, EMLX & Hardware
+# Chapter 18 — Backends: EXLA, EMLX & Hardware
 
 The single most important architectural idea in Numerical Elixir:
 
@@ -262,8 +262,8 @@ kernel.
 - [Nx backends guide](https://hexdocs.pm/nx/backends.html) — write your own
   toy backend; the best way to learn the behaviour contract
 - [XLA docs](https://openxla.org/xla) — what fusion/layout optimization
-  actually do under §17.4
-- Exercise idea: run the §17.4 demo with `Nx.Defn.Evaluator`, then EXLA, and
+  actually do under §18.4
+- Exercise idea: run the §18.4 demo with `Nx.Defn.Evaluator`, then EXLA, and
   compare timings on `{32, 784}×{784, 256}` — then change batch size and
   watch the recompile happen in the logs
 
@@ -280,4 +280,4 @@ kernel.
 3. `EXLA.Backend` (works everywhere incl. macOS CPU).
 </details>
 
-**Next:** [Chapter 18 — Training Models with Axon](18-training-with-axon.md)
+**Next:** [Chapter 19 — Training Models with Axon](19-training-with-axon.md)

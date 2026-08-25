@@ -68,6 +68,28 @@ Ch 06 are gone by now, and types were checked around Ch 07's stage. The
 forms come back as Erlang `erl_parse` trees, because at that point the
 code *is* Erlang-shaped.
 
+### Prove It: Disassemble Both Sides
+
+`beam_disasm` opens Elixir-produced `.beam` files exactly like any other,
+because there is no "other". Compile `defmodule Hello do
+def add(a, b), do: a + b end`, then from an Erlang shell:
+
+```erlang
+1> {beam_file, M, _Exports, _Attrs, _Compile, Funs} =
+    beam_disasm:file("Elixir.Hello.beam").
+2> {function, add, 2, _Label, Asm} = lists:keyfind(add, 2, Funs).
+3> io:format("~p~n", [Asm]).
+[{label,11},
+ {gc_bif,'+',{f,0},2,[{x,0},{x,1}],{x,0}},
+ return]
+```
+
+Two instructions: put both arguments through the same GC-safe `+`
+BIF your Erlang code compiles to. Hand-write the twin in pure Erlang
+(`add(A, B) -> A + B.`), disassemble it, and the opcode sequence matches.
+The only difference anywhere in either file: the module atom reads
+`'Elixir.Hello'`.
+
 ## 8.2 `.ex` vs `.exs`
 
 | Extension | Purpose | Execution |
@@ -159,7 +181,37 @@ imported and *cannot be excluded or overridden*. They aren't functions at
 all; they're the language's irreducible core, handled directly by the
 compiler.
 
-## 8.5 Key Takeaway
+## 8.5 Compile-Time Dependencies & Incremental Recompiles
+
+Edit one module, watch Mix recompile ten — this is Mix's dependency graph
+at work, and it has no Erlang-make analogue worth missing. While compiling
+each file, the compiler records what that file *depends on to compile*:
+
+| Dependency kind | Created by | Consequence |
+|-----------------|-----------|-------------|
+| compile-time | `import`, `require`, macro calls, `defstruct` expansion, behaviours | changing the source forces recompiling dependents |
+| runtime | plain remote calls (`OtherMod.fun(...)`) | no recompilation of callers |
+
+The struct case surprises everyone once: `%User{}` patterns compile the
+struct's field layout into the *using* module (§5.4), so editing
+`User`'s `defstruct` correctly triggers recompilation of every module
+that pattern-matches it. The graph is derived by the compiler — not
+hand-maintained in a makefile.
+
+Inspect and manage it:
+
+```bash
+mix xref graph --label compile-connected      # files whose compilation cascades
+mix xref graph --sink lib/my_app/user.ex      # who recompiles when user.ex changes
+mix xref unreachable                          # remote calls to undefined modules
+```
+
+Practical rule: keep macros, imports, and structs out of low-stability
+modules; put them behind small facade modules so the cascade stops there.
+A shrinking `compile-connected` set is the health metric for large
+codebases' build times.
+
+## 8.6 Key Takeaway
 
 > **Elixir changes the programming experience more than it changes the
 > runtime model.**
@@ -176,6 +228,8 @@ Erlang.
   the abstract format your code becomes after parsing
 - [`Code` module](https://hexdocs.pm/elixir/Code.html) — `compile_string`,
   `quoted_to_algebra`; program the compiler yourself for a day
+- [`mix xref`](https://hexdocs.pm/mix/Mix.Tasks.Xref.html) — the full graph
+  command reference behind §8.5's recompilation management
 - [BEAM module docs (`:code`, `:compile`)](https://www.erlang.org/doc/apps/compiler) —
   the Erlang-side view of the same pipeline
 - Exercise idea: compile a tiny `.ex` by hand with
@@ -187,6 +241,8 @@ Erlang.
 1. Where do macros sit relative to type checking?
 2. Which extension would you give a one-off ops script? A library module?
 3. How can an Erlang shell call your Elixir module?
+4. Why does editing a struct's `defstruct` force recompilation of modules
+   that merely pattern-match it?
 
 <details><summary>Answers</summary>
 
@@ -196,6 +252,9 @@ Erlang.
 3. Add its `_build/<env>/lib/*/ebin` to the path and call
    `:"Elixir.MyModule".fun(args)` — or just `MyModule:fun(args)` once the
    alias atom resolves.
+4. `%Struct{}` patterns embed the field layout at each using module's
+   compile time (a compile-time dependency), so dependents must recompile
+   to see the new layout.
 </details>
 
 **Next:** [Chapter 9 — Mix, Releases & Running OTP Apps](09-mix-releases-and-running-otp-apps.md)

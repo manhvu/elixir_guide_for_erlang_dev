@@ -443,6 +443,7 @@ The `bin/hello` script is a front-end over `release_handler` and plain
 | `bin/hello stop` | graceful shutdown | `init:stop()` |
 | `bin/hello restart` | stop + start in one call | `init:restart()` |
 | `bin/hello rpc "Expr"` | evaluate expression on the running node | `erl -remsh` + call |
+| `bin/hello ping` | check whether the node is up (`pong` / `pang`) | `net_adm:ping(Node)` |
 | `bin/hello remote` | full remote IEx shell into the node | `erl -remsh node` |
 | `bin/hello eval "Expr"` | boot a *throwaway* VM (no apps started), evaluate, exit | `erl -eval` |
 | `bin/hello pid` | print the running node's OS PID | `cat pipe/$FP` |
@@ -857,4 +858,4 @@ migrations rarely reverse cleanly, so decide explicitly.
 - Experiment: set `RELEASE_MODE=interactive` vs default `embedded` and time
   `bin/hello eval "1+1"` cold-boot differences
 
-**Next:** [Chapter 10 — Phoenix & LiveView](../part3-ecosystem/10-phoenix-and-liveview.md)
+**Next:** [Chapter 10 — Phoenix & LiveView](../part-iii-ecosystem/10-phoenix-and-liveview.md)

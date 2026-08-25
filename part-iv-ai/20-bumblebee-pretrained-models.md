@@ -1,9 +1,7 @@
-# Chapter 19 — Bumblebee: Pre-trained Models
+# Chapter 20 — Bumblebee: Pre-trained Models
 
 Bumblebee runs Hugging Face models directly in Elixir — **zero Python, zero
 conversion**. Models download on first run (~6MB–2GB) and cache locally.
-
-Companion notebook: `livebooks/bumblebee_examples.livemd`.
 
 ## 19.1 Setup & Backend Rule
 
@@ -17,7 +15,7 @@ Mix.install([
   {:req, "~> 0.7"}
 ])
 
-Nx.default_backend(EXLA.Backend)   # required for Bumblebee (see Ch 17 warning)
+Nx.default_backend(EXLA.Backend)   # required for Bumblebee (see Ch 18 warning)
 ```
 
 > `EMLX.Backend` is currently incompatible with Bumblebee + Nx 0.13 — use
@@ -80,7 +78,7 @@ pass → softmax over the sentiment head. Treat scores as confidence, not
 truth: argmax decides, but route sub-threshold scores to human review —
 guard clauses for uncertainty. Lists batch naturally,
 `Nx.Serving.run(serving, [text1, text2])`; handy in notebooks, while traffic
-at scale belongs behind a supervised serving process (Ch 20).
+at scale belongs behind a supervised serving process (Ch 21).
 
 ## 19.3 Zero-Shot Classification
 
@@ -367,11 +365,14 @@ recompile per mismatch.
 | Sentiment | `distilbert-base-uncased-finetuned-sst-2-english` | 250MB |
 | Zero-shot | `facebook/bart-large-mnli` | 1.6GB |
 | Generation | `openai-community/gpt2-medium` | 1.5GB |
+| Chat generation | `microsoft/DialoGPT-medium` | 1.5GB |
 | Image class | `microsoft/resnet-50` | 100MB |
 | Image class | `google/vit-base-patch16-224` | 330MB |
 | Image embed | `openai/clip-vit-base-patch32` | 330MB |
-| Speech→text | `openai/whisper-tiny` → `-small` | 39–466MB |
+| Image embed | `google/siglip-base-patch16-224` | 330MB |
+| Speech→text | `openai/whisper-tiny` → `-base` → `-small` | 39/142/466MB |
 | Text embed | `sentence-transformers/all-MiniLM-L6-v2` | 90MB |
+| Text embed | `sentence-transformers/all-mpnet-base-v2` | 420MB |
 | Text-to-image | `runwayml/stable-diffusion-v1-5` | 4GB+ |
 
 Browse more: <https://huggingface.co/models?library=bumblebee>
@@ -426,10 +427,8 @@ Practice notes:
   — Livebooks for SD, Whisper speech-to-text, and more
 - [Hugging Face Hub](https://huggingface.co/models) — filter by `bumblebee`
   library tag; model cards list required featurizer/tokenizer companions
-- `livebooks/bumblebee_examples.livemd` in this repo — text/vision/embedding
-  recipes matching §19.2–19.7
 - Exercise idea: build a tiny semantic search over your own notes using
-  §19.7's embedding serving plus a brute-force dot-product ranking — then
+  §20.7's embedding serving plus a brute-force dot-product ranking — then
   swap in pgvector once it works
 
 ## Checkpoint
@@ -447,4 +446,4 @@ Practice notes:
    `module: Bumblebee.Vision.ClipVision` to select the encoder.
 </details>
 
-**Next:** [Chapter 20 — Production Inference: Nx.Serving](20-production-inference-nx-serving.md)
+**Next:** [Chapter 21 — Production Inference: Nx.Serving](21-production-inference-nx-serving.md)

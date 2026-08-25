@@ -192,6 +192,42 @@ plain GenStage. Rate limiting differs accordingly — Oban throttles via
 queue concurrency and priorities; Broadway adds
 `rate_limiting: [allowed_messages: n, interval: ms]` on processors.
 
+### Ordering Guarantees: partition_by
+
+Broadway's concurrency destroys global ordering by design — twenty
+processors means twenty messages in flight. When related events must be
+processed *in order* (all state changes for one user), route them to the
+same processor with `partition_by`:
+
+```elixir
+processors: [
+  default: [
+    concurrency: 20,
+    partition_by: fn message ->
+      message.data.user_id     # shape depends on your producer
+    end
+  ]
+]
+```
+
+The routing key is hashed onto the processor indices (consistent hashing,
+`:erlang.phash2`-style): every event for one `user_id` lands on **one**
+processor and is handled serially in arrival order, while different users
+still spread across all twenty lanes. Three properties worth knowing before
+relying on it:
+
+1. **Order holds per key, not globally** — cross-user ordering is
+   undefined; only events sharing a key are serialized.
+2. **Hot keys create hot lanes** — one chatty user throttles their own
+   partition, but never anyone else's. Pick keys that distribute traffic.
+3. **Rescaling reshuffles keys** — changing concurrency reassigns
+   partitions; order guarantees hold within a running topology generation,
+   which is why key design matters more than processor count.
+
+You have written this pattern before by hand: hashing a key to pick one
+gen_server from a pool of registered workers. Broadway just made it a one-line
+option with the batching machinery already wired around it.
+
 ## 13.3 Explorer — DataFrames on the BEAM
 
 Polars-backed DataFrames for Elixir. Fully runnable in Livebook with
@@ -240,10 +276,44 @@ Decision guidance:
 Both stay inside the VM — no NIF-bound copies out to Python, no
 serialization boundary crossed mid-analysis.
 
-Pairs well with Livebook exploration (Ch 14) and Nx feature pipelines
+Pairs well with Livebook exploration (Ch 15) and Nx feature pipelines
 (Part IV).
 
-## 13.4 The Composable Stack
+## 13.4 Scholar — Traditional ML on Tensors
+
+Explorer covers dataframes; **Scholar** covers the scikit-learn niche —
+clustering, trees, preprocessing, metrics — implemented as `defn` functions,
+so everything runs on the same backends as Nx (Ch 17–18):
+
+```elixir
+Mix.install([{:scholar, "~> 0.4"}, {:nx, "~> 0.13"}])
+
+# Three synthetic clusters:
+key = Nx.Random.key(42)
+{c1, key} = Nx.Random.normal(key, 0.0, 1.0, shape: {50, 2})
+{c2, key} = Nx.Random.normal(key, 5.0, 1.0, shape: {50, 2})
+{c3, _key} = Nx.Random.normal(key, 10.0, 1.0, shape: {50, 2})
+x = Nx.concatenate([c1, c2, c3], axis: 0)
+
+model = Scholar.Cluster.KMeans.fit(x, num_clusters: 3, key: Nx.Random.key(1))
+labels = Scholar.Cluster.KMeans.predict(model, x)
+```
+
+| Module family | Gives you |
+|---------------|-----------|
+| `Scholar.Cluster` | K-means, DBSCAN |
+| `Scholar.Linear` | linear/logistic regression |
+| `Scholar.Tree` / `Scholar.Forest` | decision trees, random forests |
+| `Scholar.Metrics.Classification` | accuracy, precision/recall/F1, ROC-AUC |
+| `Scholar.Preprocessing` | scalers, PCA, encoding |
+
+The mental slot it fills: when a task is "classic ML" — tabular features,
+a few thousand rows, a metric to report — you no longer reach for Python.
+Same tensors, same backends, same supervision tree; results come back as
+ordinary `Nx.Tensor`s that pipe into Explorer summaries or Ecto persistence
+without crossing any serialization boundary.
+
+## 13.5 The Composable Stack
 
 One application typically assembles these pieces side by side:
 
@@ -253,7 +323,7 @@ flowchart TD
     APP --> DATA["Ecto / Ash<br/>data access"]
     APP --> JOBS["Oban<br/>background jobs"]
     APP --> FLOW["Broadway / GenStage<br/>ingestion pipelines"]
-    APP --> MORE["domain-specific:<br/>Absinthe (GraphQL)<br/>Membrane (media)<br/>Reactor (workflows)"]
+    APP --> MORE["domain-specific:<br/>Absinthe (GraphQL)<br/>Membrane (media)<br/>Reactor, Jido (Ch 14)"]
 ```
 
 You compose libraries; you don't inherit from a framework base class.
@@ -265,10 +335,11 @@ You compose libraries; you don't inherit from a framework base class.
 | Web | Phoenix, LiveView, Channels, Hologram |
 | Data | Ecto (Ch 11), Ash (Ch 12), Broadway, Explorer |
 | Background jobs | Oban, Quantum |
-| IoT / Edge | Nerves, AtomVM (Ch 15) |
+| Orchestration & agents | Reactor, Jido (Ch 14) |
+| IoT / Edge | Nerves, AtomVM (Ch 16) |
 | Mobile | Mob, Dala (emerging) |
 | AI / Numerical | Nx, Axon, Scholar (Part IV) |
-| Interactive dev | Livebook (Ch 14) |
+| Interactive dev | Livebook (Ch 15) |
 | Media | Membrane |
 
 > **From Erlang you know:** each library above is an OTP application with a
@@ -294,6 +365,9 @@ You compose libraries; you don't inherit from a framework base class.
 1. Why does Oban not need Redis?
 2. What mechanism gives Broadway its backpressure?
 3. When would you pick Explorer over plain Enum pipelines?
+4. How do you keep all events for one user in order under Broadway's
+   concurrency?
+5. What does Scholar run on, and what comes back from a fit/predict call?
 
 <details><summary>Answers</summary>
 
@@ -303,6 +377,11 @@ You compose libraries; you don't inherit from a framework base class.
    wait for credit — slow downstream automatically throttles upstream.
 3. When data is tabular/larger-than-memory or you want vectorized columnar
    performance — Enum works element-wise on lists in BEAM memory.
+4. Set a `partition_by` on the processors — all messages sharing that key
+   hash onto the same processor and run serially in arrival order.
+5. It runs as `defn` functions on the same Nx backends (BinaryBackend/
+   EXLA/EMLX); `fit/3` returns a model struct and `predict/2` returns
+   ordinary tensors — no boundary crossing to Python.
 </details>
 
-**Next:** [Chapter 14 — Livebook](14-livebook.md)
+**Next:** [Chapter 14 — High-Level Process Frameworks](14-high-level-process-frameworks.md)

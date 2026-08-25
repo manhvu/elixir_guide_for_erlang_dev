@@ -37,6 +37,28 @@ Two conventions to absorb with the table:
    `lists:` is exactly what makes pipes work (§4.2) — the piped value lands
    in the first argument slot.
 
+### Enum Works on More Than Lists
+
+Erlang muscle memory says `maps:to_list/1` before any iteration; in Elixir,
+every `Enum` function accepts anything implementing the `Enumerable`
+protocol (§5.2) — maps iterate as `{key, value}` pairs, ranges stream
+without materializing:
+
+```elixir
+iex> Enum.map(%{a: 1, b: 2}, fn {k, v} -> {k, v * 10} end)
+[a: 10, b: 20]
+
+iex> for {k, v} <- %{a: 1, b: 2}, v > 1, do: k     # comprehensions too
+[:b]
+
+iex> Map.new([a: 1, b: 2], fn {k, v} -> {v, k} end)   # build maps without
+%{1 => :a, 2 => :b}                                   # lists:foldl dances
+```
+
+The map-specific module still matters — `Map.get/3`, `Map.update/4`, and
+friends are O(log n) keyed operations rather than full iterations — but the
+"convert, iterate, rebuild" ritual is gone.
+
 ## 4.2 Pipes in Practice
 
 The pipe passes the previous result as the **first argument**:
@@ -385,8 +407,8 @@ where per-element closures would cost more than they save.
 You will meet `Stream` again in this book:
 
 - **Nx batching**: `Nx.to_batched(tensor, size)` returns a lazy stream of
-  batches (Ch 18).
-- **LLM streaming**: token chunks arrive as a `Stream.resource` (Ch 21).
+  batches (Ch 19).
+- **LLM streaming**: token chunks arrive as a `Stream.resource` (Ch 22).
 - **Broadway/GenStage**: dataflow pipelines are stream-shaped (Ch 13).
 
 ## Explore More
@@ -408,6 +430,7 @@ You will meet `Stream` again in this book:
 3. Why is `Stream` safer than eager chains on unbounded input?
 4. What's the difference between `then/2` and `tap/2` in a pipe?
 5. How do you iterate `1..10` by twos?
+6. When `Enum.map/2` walks a map, what shape arrives at your function?
 
 <details><summary>Answers</summary>
 
@@ -419,6 +442,8 @@ You will meet `Stream` again in this book:
 4. `then` continues the pipe with the function's return value; `tap` runs a
    side effect and passes the original value through.
 5. `1..10//2` — a stepped range (`Enum.to_list(1..10//2)` → `[1, 3, 5, 7, 9]`).
+6. `{key, value}` tuples — maps implement `Enumerable`, so no
+   `maps:to_list/1` conversion step is needed.
 </details>
 
 **Next:** [Chapter 5 — Behaviours, Protocols & Structs](05-behaviours-protocols-structs.md)

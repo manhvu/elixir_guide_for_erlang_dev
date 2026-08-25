@@ -1,4 +1,4 @@
-# Chapter 15 — Edge, IoT & Mobile
+# Chapter 16 — Edge, IoT & Mobile
 
 OTP is not limited to servers. Three stacks push BEAM toward hardware — each
 keeps the same process/supervision model at different scales.
@@ -142,7 +142,7 @@ AtomVM is a reimplementation, not a port — plan around the deltas:
 Hardware access follows the Erlang tradition of thin native edges: C/Rust
 native modules compiled into the VM image, reached from ordinary Elixir
 calls. The architectural pattern from servers holds here too — keep native
-code dumb and narrow, model the device as a supervised process (§15.5), and
+code dumb and narrow, model the device as a supervised process (§16.5), and
 let restarts absorb flaky buses. When a sensor fleet outgrows MCU limits the
 escape hatch is architectural, not linguistic: AtomVM nodes report to a
 Nerves gateway, which reports to your cluster.
@@ -277,4 +277,4 @@ would drop live connections.
 - Exercise idea: take Ch 09's release workflow knowledge to hardware —
   `mix firmware` is `mix release` with a Buildroot rootfs; diff the two trees
 
-**Next:** [Chapter 16 — Nx Fundamentals](../part4-ai/16-nx-fundamentals.md)
+**Next:** [Chapter 17 — Nx Fundamentals](../part-iv-ai/17-nx-fundamentals.md)

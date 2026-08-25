@@ -270,6 +270,65 @@ process-shutdown signal.
 **`unless/2` is deprecated** in modern Elixir — prefer `if not ...` or
 explicit `case`.
 
+### `with`: Chain Fallible Steps Without Nesting
+
+The idiomatic answer to Erlang's most common nesting pattern — a staircase
+of `case`s threading `{:ok, _}` through several steps:
+
+```erlang
+%% Erlang: each step nests one level deeper
+load(Path) ->
+    case file:read_file(Path) of
+        {ok, Body} ->
+            case string:to_integer(string:trim(Body)) of
+                {Int, []} when Int > 0 -> {ok, Int};
+                _ -> {error, not_an_integer}
+            end;
+        {error, Reason} -> {error, Reason}
+    end.
+```
+
+```elixir
+defmodule ConfigLoader do
+  # each <- step runs, then pattern-matches its result;
+  # ANY mismatch drops straight to the else block
+  def load(path) do
+    with {:ok, body} <- File.read(path),
+         {int, ""} <- Integer.parse(String.trim(body)),
+         true <- int > 0 do
+      {:ok, int}
+    else
+      :error -> {:error, :not_an_integer}       # Integer.parse miss
+      false -> {:error, :must_be_positive}
+      {:error, reason} -> {:error, reason}      # File.read failure
+    end
+  end
+end
+
+iex> ConfigLoader.load("missing.txt")
+{:error, :enoent}
+iex> ConfigLoader.load("/tmp/ttl.txt")           # containing "-5\n"
+{:error, :must_be_positive}
+```
+
+Reading rules worth internalizing:
+
+- `pattern <- expr` runs `expr` and matches the result against `pattern`.
+  A match binds and continues; a mismatch **short-circuits into `else`**
+  carrying the unmatched *value* (not an error).
+- Plain `expr` lines (no `<-`) execute for effect or assert via `=` — a
+  failed assert raises `MatchError`, which is correct for programmer errors.
+- Without an `else` block, a falling-through value is returned as-is —
+  convenient when every step already speaks `{:error, _}`.
+- `else` arms are ordinary `case` clauses: order matters, guard them freely,
+  and a final catch-all arm keeps unexpected failures visible instead of
+  silently re-wrapped.
+
+When to reach for which: **one** fallible call → `case`. Two or more steps
+whose failures share handling → `with`. And resist the urge to route
+control flow through `with` when there is nothing fallible — plain function
+composition still reads best.
+
 ### Capture Syntax — Read It Before You Need It
 
 You will meet `&` everywhere in Elixir. Two forms, one idea — reference a
@@ -598,7 +657,7 @@ convention; anything needing pattern matching or uniqueness is a map.
 **7. `/` returns floats; `div`/`rem` for integers** (§2.4).
 
 **8. Structural comparison everywhere.** `<`, `>`, `min/max` compare raw
-terms using the BEAM term order (Ch 01 §1.5) — so `"b" < :atom` is `false`
+terms using the BEAM term order (Ch 01 §1.6) — so `"b" < :atom` is `false`
 (bitstrings sort after everything) and sorting mixed types follows VM rules,
 not domain rules. For domain-aware ordering, types ship semantic
 comparators — e.g. `Date.compare/2`, `Enum.sort(dates, Date)`.
@@ -716,6 +775,8 @@ and you are simply reading code.
 5. What does `10 / 4` return? And how do you get `2` instead?
 6. Which two values are falsy, and which operator would raise on them as
    left-hand side: `&&` or `and`?
+7. In a `with` clause, what happens when a `<-` pattern does not match the
+   step's return value?
 
 <details><summary>Answers</summary>
 
@@ -729,6 +790,9 @@ and you are simply reading code.
    Integer division: `div(10, 4)` → `2`.
 6. `false` and `nil`. The strict operator `and` raises `BadBooleanError`
    given a non-boolean; `&&` accepts any truthy/falsy value.
+7. Execution short-circuits into the `else` block with the unmatched value
+   (or returns that value unchanged if there is no `else`). Matched steps
+   bind and continue down the chain.
 </details>
 
 **Next:** [Chapter 3 — Tooling: From rebar3 to Mix](03-tooling-from-rebar3-to-mix.md)

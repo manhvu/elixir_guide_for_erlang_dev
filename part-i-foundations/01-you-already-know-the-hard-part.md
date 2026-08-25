@@ -104,7 +104,115 @@ references the module that defined it, which may be missing (or stale) on
 the far node. MFAs and their argument terms travel cleanly over the
 distribution protocol — the same rule you would enforce in an Erlang shop.
 
-## 1.2 What Actually Differs
+## 1.2 Where the Mindset Does Shift
+
+Everything in §1.1 is true and still incomplete: the *runtime* mindset
+transfers untouched, but Elixir is a genuinely different culture at the
+language layer. Pretending otherwise produces Erlang-flavored Elixir that
+fights every library you import. Five shifts follow — none about
+concurrency, all about how code gets written and shared.
+
+### Shift 1: Code Is Data — Libraries Extend the Language
+
+In Erlang, the AST is expert territory; `parse_transform`s are rare and
+painful enough that nobody builds on them. In Elixir, macros are everyday
+library material — `if`, `|>`, `ExUnit.test`, and Ecto's query syntax are
+all ordinary functions-and-macros you could have written yourself:
+
+```elixir
+# What looks like built-in syntax…            # …is a macro over the same AST
+if user.verified?, do: :allow, else: :deny     quote do: case ...
+test "splits a pair" do ... end                ExUnit.Case.test/3
+from(u in User, where: u.age > 18)             Ecto.Query.from/2
+```
+
+The practical mindset change: when *you* see repeated boilerplate, the
+Erlang instinct is higher-order functions or living with it; the Elixir
+instinct is a small macro or adopting a library whose DSL removes it. For
+your first months you will mostly *consume* macros (`use`, `import`) — but
+you should recognize what they are, because half of what makes Elixir
+libraries feel native is that they ship language-shaped APIs (deep dive in
+Ch 06).
+
+### Shift 2: Names Carry Contracts
+
+Erlang names describe mechanics; Elixir names encode calling contracts:
+
+| Suffix / shape | Contract | Example |
+|----------------|----------|---------|
+| trailing `?` | returns a boolean | `Map.has_key?/2`, your own `verified?/1` |
+| trailing `!` | raises on failure instead of returning a tuple | `Map.fetch!/2`, `File.read!/1` |
+| `foo` / `foo!` pair | same operation, tuple vs raise — caller picks by context | `Map.fetch/2` ↔ `Map.fetch!/2` |
+
+```elixir
+iex> Map.fetch(%{a: 1}, :b)      # caller decides what failure means
+:error
+iex> Map.fetch!(%{a: 1}, :b)     # failure IS exceptional here — crash loudly
+** (KeyError) key :b not found in:
+      %{a: 1}
+```
+
+You will start naming your own functions this way within days — it makes
+call sites readable without opening docs.
+
+### Shift 3: `{:ok, _}/{:error, _}` Tuples Are the API Currency
+
+Erlang conventions are heterogeneous — some APIs return tuples, some throw,
+some exit. Elixir standardizes: **expected failures are values**
+(`{:error, reason}`), exceptions are reserved for bugs and boundary
+violations, and process death remains the escalation path — let-it-crash
+unchanged. This gives you uniform composition (§2.4's `with` chains five
+fallible steps without a single `try`), and it explains the `!` convention
+above: bang variants convert the error *value* into the exception your
+supervisor eventually sees.
+
+### Shift 4: Data-First APIs, Piped Top-to-Bottom
+
+The whole stdlib puts the *subject* first and the function/callback last —
+an ecosystem-wide convention, not a language rule, and precisely what lets
+`|>` read top-to-bottom instead of inside-out:
+
+```erlang
+%% Erlang: innermost runs first; staging variables fight the flow
+Name0 = maps:get(<<"name">>, Json, <<>>),
+Name1 = string:trim(Name0),
+Name  = string:lowercase(Name1)
+```
+
+```elixir
+json["name"]        # subject first…
+|> String.trim()    # …so each step threads left-to-right, top-to-bottom
+|> String.downcase()
+```
+
+When you design new functions, put the primary data first and return the
+transformed data — your APIs become pipe-able like everyone else's.
+
+### Shift 5: Docs and Tests Are the Culture's Spine
+
+edoc, EUnit, and Common Test exist in Erlang but run opt-in. In Elixir,
+`@moduledoc`/`@doc` compile into the `.beam` (Ch 02 §2.1) and publish to
+hexdocs.pm on every release; doctests make documented examples executable;
+`ExUnit` suites default to `async: true`. Two consequences: documentation
+quality is a legitimate *selection criterion* when choosing Hex packages,
+and shipping undocumented public functions reads as unfinished work.
+
+### The Habits, Side by Side
+
+| Situation | Erlang instinct | Elixir instinct |
+|-----------|-----------------|-----------------|
+| Repeated boilerplate | tolerate or extract higher-order fn | consume/write a macro or DSL |
+| Helper returning yes/no | `is_valid(Term)` | `valid?(term)` |
+| Expected failure | mixed: tuple, throw, or crash | `{:error, reason}`; `!` twin for raise |
+| Nested transformations | staging variables, inside-out | pipeline, top-to-bottom |
+| Public API hygiene | exports list is the contract | docs + specs + tests are the contract |
+
+None of these are semantic differences — you could write either style in
+either language. They are the local grammar of professionalism. Adopting
+them is what makes your code feel native to the ecosystem your code will
+live in.
+
+## 1.3 What Actually Differs
 
 The genuinely new learning sits in four layers. They build on each other in
 this order:
@@ -134,7 +242,7 @@ like idiomatic Erlang never stopped evolving for you.
 > **From Erlang you know:** the hard 80% (BEAM + OTP) is done. The remaining
 > 20% is surface area, not depth.
 
-## 1.3 Your Skills, Mapped to New Domains
+## 1.4 Your Skills, Mapped to New Domains
 
 Every OTP skill has direct applications across the Elixir ecosystem. Read
 this table as a menu of destinations, not a syllabus:
@@ -160,7 +268,7 @@ This table is the thesis of the whole book. **The question isn't "Should I
 learn Elixir?" — it's "Which of these domains do I want to apply my OTP skills
 to?"**
 
-## 1.4 Not a Replacement Story
+## 1.5 Not a Replacement Story
 
 Do not frame Elixir as "a nicer Erlang." Frame it as an **ecosystem expansion
 around the BEAM**:
@@ -186,7 +294,7 @@ flowchart TD
 Each branch is an application domain where the leaves are libraries — all
 running on the same trunk you already know.
 
-## 1.5 Same Terms, Same Ordering — New Names
+## 1.6 Same Terms, Same Ordering — New Names
 
 Per the official docs (Erlang/OTP Reference Manual ↔ Elixir `Kernel`), both
 languages share the exact same set of runtime terms. Elixir's `Kernel` module
@@ -271,7 +379,7 @@ iex> :erlang.garbage_collect(self())
 true
 ```
 
-## 1.6 Truthy/Falsy: One Small Semantic Difference
+## 1.7 Truthy/Falsy: One Small Semantic Difference
 
 Here is the one place where intuition can betray you. Elixir adds a concept
 Erlang doesn't have: **truthiness**.
@@ -316,7 +424,7 @@ Practical guidance:
 - Pattern matching remains the primary control flow — truthiness is a
   convenience at the edges, not a replacement for matching on shapes.
 
-## 1.7 Links and Monitors in Elixir Spelling
+## 1.8 Links and Monitors in Elixir Spelling
 
 Failure-propagation primitives deserve one explicit pass, because the
 semantics are byte-for-byte Erlang's while the surface syntax differs:
@@ -365,7 +473,7 @@ either language.
   which OTP versions pair with which Elixir releases
 - [Term ordering reference](https://hexdocs.pm/elixir/operators.html#term-ordering) —
   the full comparison rules in one page
-- Exercise: in `iex`, verify five entries of the §1.5 table using `is_*`
+- Exercise: in `iex`, verify five entries of the §1.6 table using `is_*`
   predicates and `&Mod.fun/1` captures until the "same terms" claim feels
   proven, not promised
 
@@ -378,6 +486,8 @@ Before Chapter 2, confirm you can answer:
 3. Which four layers make up the actual learning curve?
 4. Why is "nicer Erlang" the wrong framing?
 5. What are Elixir's two falsy values, and which operators respect them?
+6. Name three mindset shifts from §1.2 that are cultural rather than
+   semantic.
 
 *(Answers are all in this chapter.)*
 

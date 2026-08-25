@@ -1,4 +1,4 @@
-# Chapter 18 — Training Models with Axon
+# Chapter 19 — Training Models with Axon
 
 Axon builds neural networks as composable `Nx.Defn` functions. **Models are
 data — an init function plus a predict function — not mutable objects.**
@@ -23,8 +23,6 @@ flowchart LR
 If you've written `gen_server` state loops, this shape is familiar: pure
 functions threaded through an explicit state value — no hidden training
 session object, no side effects between steps.
-
-Companion notebook: `livebooks/axon_examples.livemd`.
 
 ## 18.1 MNIST End-to-End (The Canonical Walkthrough)
 
@@ -157,7 +155,7 @@ The builder pipeline reads top-down, and each stage is just data:
 
 Nothing hides in macro magic — the loop is a reduction over your stream
 with a state struct threaded through. That is why you can inject callbacks
-anywhere (§18.5) or abandon it for §18.2's manual version.
+anywhere (§19.5) or abandon it for §19.2's manual version.
 
 `trained_state` carries `params` + `optimizer_state` — pass it back into
 `run/4` to resume training later.
@@ -177,7 +175,7 @@ Defaults before dogma:
 Adam converges with little tuning; SGD rewards schedules and momentum with
 slightly better generalization. On MNIST-scale problems either clears 95%
 quickly — the engineering margin lives in data handling, metrics, and
-serving (Ch 20), not in optimizer micro-choice.
+serving (Ch 21), not in optimizer micro-choice.
 
 ### Step 5 — Single-image inference
 
@@ -365,6 +363,42 @@ Vl.new(title: "Training Metrics", width: 600, height: 300)
 |> Vl.encode_field(:color, "metric", type: :nominal)
 ```
 
+### Reading a Confusion Matrix
+
+Loss curves say *how much* the model is learning; a confusion matrix says
+*what it confuses*. Collect `{true, predicted}` pairs on the test set and
+plot counts as a heatmap:
+
+```elixir
+labels = Enum.map(0..9, &Integer.to_string/1)
+counts = [
+  [972,   0,   1,   0,   0,   2,   3,   1,   1,   0],
+  [  0,1121,   3,   2,   0,   1,   2,   2,   4,   0],
+  [  1,   2, 986,   6,   2,   1,   3,   6,   3,   0],
+  # … rows = true digit, columns = predicted digit
+]
+
+rows =
+  for {row, i} <- Enum.with_index(counts),
+      {v, j} <- Enum.with_index(row),
+      v > 0 do
+    %{actual: Enum.at(labels, i), predicted: Enum.at(labels, j), count: v}
+  end
+
+Vl.new(width: 400, height: 300)
+|> Vl.data_from_values(rows)
+|> Vl.mark(:rect)
+|> Vl.encode_field(:x, "predicted", type: :nominal)
+|> Vl.encode_field(:y, "actual", type: :nominal)
+|> Vl.encode_field(:color, "count", type: :quantitative)
+|> Vl.config(view: [stroke: nil])
+```
+
+The bright diagonal is correct predictions; off-diagonal mass is the error
+budget. A dark cell at (true 4, predicted 9) points at specific data
+(4s that look like 9s) rather than generic underfitting — which tells you
+whether the fix is more data for that pair, augmentation, or capacity.
+
 ### Overfitting: Signs and Remedies
 
 Train accuracy climbing while test accuracy stalls or falls is the
@@ -392,7 +426,7 @@ trained_state =
 
     if val_loss < Agent.get(best, & &1.loss) do
       Agent.update(best, fn _ -> %{loss: val_loss, epoch: state.epoch} end)
-      persist_checkpoint(state)   # your save call — see §18.7
+      persist_checkpoint(state)   # your save call — see §19.7
     end
 
     {:continue, state}
@@ -448,11 +482,11 @@ Caveats separating toys from production:
 - Tensor *payloads* survive `term_to_binary` as plain binaries (stable
   across OTP releases), but treat the wrapper as a BEAM-internal format.
 - EXLA-backed tensors do not serialize meaningfully — copy to
-  `Nx.BinaryBackend` before saving. Ch 20's `ML.Persistence` goes further
+  `Nx.BinaryBackend` before saving. Ch 21's `ML.Persistence` goes further
   with explicit type+shape encoding so loads are backend-agnostic.
 - Store the model spec alongside the parameters; parameters without their
-  graph are opaque bytes. The repo's mix tasks pair `priv/models/` blobs
-  with JSON metadata (`saved_at`) for this reason.
+  graph are opaque bytes. Pair saved model blobs with JSON metadata
+  (`saved_at`, shapes, training config) — Ch 21's blueprint shows the pattern.
 
 For cross-language interop, export raw tensors (`Nx.to_binary/1` per
 parameter plus a manifest) rather than hoping for framework-level formats.
@@ -465,9 +499,7 @@ parameter plus a manifest) rather than hoping for framework-level formats.
   AdamW, schedulers, gradient clipping)
 - [Machine Learning in Elixir](https://pragprog.com/titles/smelixir/machine-learning-in-elixir/)
   (Moriarity) — chapters 4–7 cover this chapter's material in book depth
-- `livebooks/axon_examples.livemd` in this repo — MLP → custom grad loop →
-  CNN, all runnable
-- Exercise idea: train §18.1's MLP to >95%, then retrain with dropout
+- Exercise idea: train §19.1's MLP to >95%, then retrain with dropout
   removed and compare test accuracy — regularization you can measure
 
 ## Checkpoint
@@ -486,4 +518,4 @@ parameter plus a manifest) rather than hoping for framework-level formats.
    weights); you train it on your labels.
 </details>
 
-**Next:** [Chapter 19 — Bumblebee: Pre-trained Models](19-bumblebee-pretrained-models.md)
+**Next:** [Chapter 20 — Bumblebee: Pre-trained Models](20-bumblebee-pretrained-models.md)

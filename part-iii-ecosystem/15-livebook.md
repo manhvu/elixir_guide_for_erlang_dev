@@ -1,4 +1,4 @@
-# Chapter 14 — Livebook
+# Chapter 15 — Livebook
 
 Livebook is the Jupyter-like environment for Elixir — notebooks + docs +
 executable code + data + ML, all backed by a live BEAM runtime. For an Erlang
@@ -14,13 +14,12 @@ brew install livebook
 # Or via mix
 mix escript.install hex livebook
 
-# Start from the repo root to open the companion notebooks
-cd elixir_ecosystem_sharing
 livebook server          # open http://localhost:8080
 ```
 
-Open any `.livemd` via "Open notebook" → pick from `livebooks/`, or "Open
-from URL" with the raw GitHub link.
+New notebooks start blank; open any existing `.livemd` via "Open" → file,
+or "Open from URL" with a raw GitHub link — many ecosystem projects ship
+notebooks you can load straight from their repositories this way.
 
 ## 14.2 Basics in Two Minutes
 
@@ -77,8 +76,9 @@ flowchart TD
     style OPERATE fill:#e8f5e9
 ```
 
-- **Learn** — mix Markdown, Mermaid/GraphViz diagrams, and runnable code.
-  This book's companions (`livebooks/*.livemd`) are exactly that.
+- **Learn** — mix Markdown, Mermaid/GraphViz diagrams, and runnable code;
+  an increasing share of ecosystem documentation ships as Livebooks for
+  exactly this reason.
 - **Explore** — datasets, tensors, APIs, VegaLite charts, Kino tables.
 - **Build** — prototype Nx/Axon/Bumblebee workflows before promoting them
   into Mix projects.
@@ -163,8 +163,9 @@ the same discipline as `runtime.exs` env lookups (Ch 09), one level down.
 
 > **Markdown + Code + Data + Visualization + Runtime = executable knowledge**
 
-Every chapter of Part IV has a matching livebook in this repo. The intended
-loop: read here → run there → tweak cells → keep your annotated copy. Notebooks
+The intended learning loop: read a chapter here, prototype its ideas in a
+scratch notebook, tweak cells until the concepts click, then keep your
+annotated copy. Notebooks
 you save after an incident become the next engineer's debugging runbook —
 institutional memory that actually executes.
 
@@ -215,4 +216,4 @@ afterward. Compare with scrolling a shell history nobody can rerun.
 3. Learn, Explore, Build, Operate.
 </details>
 
-**Next:** [Chapter 15 — Edge, IoT & Mobile](15-edge-iot-and-mobile.md)
+**Next:** [Chapter 16 — Edge, IoT & Mobile](16-edge-iot-and-mobile.md)

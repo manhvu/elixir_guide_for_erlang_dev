@@ -1,4 +1,4 @@
-# Chapter 16 — Nx Fundamentals
+# Chapter 17 — Nx Fundamentals
 
 Nx (Numerical Elixir) brings the computational model of NumPy/JAX/PyTorch to
 the BEAM while keeping functional semantics. It is the foundation for
@@ -44,7 +44,7 @@ Consequences worth internalizing:
   their bytes — budget process memory accordingly.
 - **Zero-copy bridges.** `Nx.to_binary/1` and `Nx.from_binary/2` move between
   BEAM terms and typed tensors without transcoding; this is how Scidata and
-  Ch 20's persistence layer feed Nx.
+  Ch 21's persistence layer feed Nx.
 
 ## 16.2 Setup
 
@@ -62,8 +62,6 @@ Mix.install([
 First evaluation compiles dependencies (slow); later cells are instant. If
 you skip a native backend entirely, plain `{:nx, "~> 0.13"}` alone works
 everywhere on `Nx.BinaryBackend`.
-
-Companion notebook: `livebooks/nx_examples.livemd`.
 
 ## 16.3 Tensor Basics
 
@@ -234,7 +232,7 @@ numerics fast:
 
 - **Kernel fusion**: element-wise chains lower into a single pass;
   intermediates between `linear` and `relu` never touch memory.
-- **Mechanical autodiff**: gradients derive from the graph itself (§16.5).
+- **Mechanical autodiff**: gradients derive from the graph itself (§17.5).
 - **Portability**: one expression lowers to XLA, MLX, or the interpreter.
 
 The price: inside `defn` there is no `Enum`, no pattern matching on tensor
@@ -292,7 +290,7 @@ Nx.Defn.grad(&MathDemo.f/1).(x)
 ```
 
 Loss-plus-gradient in one graph traversal — the primitive every custom
-training loop builds on (compare Ch 18's `CustomTrainer.train_step/5`):
+training loop builds on (compare Ch 19's `CustomTrainer.train_step/5`):
 
 ```elixir
 loss_and_grad = Nx.Defn.value_and_grad(&MathDemo.f/1)
@@ -329,7 +327,7 @@ are naturally batched, so an `mlp/2` already runs across a batch dimension.
 | Tip | Why |
 |-----|-----|
 | Use `defn` | JIT to XLA/MLX — 10–100x vs pure Elixir |
-| Pick the right backend | BinaryBackend to debug; EXLA/EMLX for speed (Ch 17) |
+| Pick the right backend | BinaryBackend to debug; EXLA/EMLX for speed (Ch 18) |
 | Batch operations | GPU utilization; avoid scalar loops |
 | Keep data on device | Don't `Nx.to_flat_list` in hot paths |
 | Use bf16 | Half memory, faster on modern GPUs / Apple Silicon |
@@ -348,7 +346,7 @@ restored   = Nx.deserialize(serialized)   #=> identical tensor
 
 Hot paths prefer the raw triple — `Nx.to_binary/1`, `Nx.type/1`,
 `Nx.shape/1` — which round-trips through files and network with zero
-framing overhead. Ch 20's `ML.Persistence` builds on exactly that.
+framing overhead. Ch 21's `ML.Persistence` builds on exactly that.
 
 Inside `defn`, named axes replace positional bookkeeping, so "is axis 1 the
 head or the sequence?" stops being a bug class:
@@ -372,7 +370,6 @@ scripts where positions are obvious.
   custom transforms, hooks for mid-graph inspection
 - [Autodiff explainer in the Axon book](https://elixir-nx.org/data/books/axon_book.pdf) —
   reverse-mode differentiation with Nx examples (free PDF)
-- `livebooks/nx_examples.livemd` in this repo — run alongside §16.3–16.5
 - Exercise idea: implement softmax twice — once with plain Elixir lists, once
   as `defn` — and benchmark on 1M elements to internalize why backends matter
 
@@ -391,4 +388,4 @@ scripts where positions are obvious.
    are returned in the identical structure.
 </details>
 
-**Next:** [Chapter 17 — Backends: EXLA, EMLX & Hardware](17-backends-exla-emlx.md)
+**Next:** [Chapter 18 — Backends: EXLA, EMLX & Hardware](18-backends-exla-emlx.md)

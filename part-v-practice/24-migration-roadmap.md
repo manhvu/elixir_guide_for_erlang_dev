@@ -1,4 +1,4 @@
-# Chapter 23 — The Migration Roadmap
+# Chapter 24 — The Migration Roadmap
 
 An 8-week, step-by-step plan from "I know Erlang" to "I ship in the Elixir
 ecosystem." Each phase has concrete actions, artifacts, and an exit checklist.
@@ -15,8 +15,8 @@ Adjust the pace — keep the order.
    "Compatibility and deprecations" page for the pairing.
 2. Install Livebook: `brew install livebook` (or
    `mix escript.install hex livebook`).
-3. Clone this repo; run `livebook server` and open
-   `livebooks/elixir_ecosystem.livemd` as the visual companion to Parts I–III.
+3. Keep a scratch notebook open from day one — every chapter's iex blocks
+   paste directly into cells.
 
 **Exit when:** `elixir --version` shows 1.20+ on your chosen OTP, Livebook opens.
 
@@ -76,7 +76,7 @@ real goal.
 2. Add a Hex dep, call an Erlang module (`:lists`, `:ets`) from Elixir code.
 3. Run `mix format`, `mix docs` (add ex_doc), build `mix release` (Ch 09).
 4. Turn on the type checker: read every warning from `mix compile`
-   (`examples/gradual_example/` is the sandbox).
+   (Ch 07 §7.3's `typing_demo` scratch project is the sandbox).
 
 **Exit checklist:**
 
@@ -130,27 +130,34 @@ same disease, better tooling.
 
 **Goal:** hands-on Numerical Elixir (Part IV).
 
-Run the notebooks in order, evaluating every cell:
+Work through the code in order, evaluating every block in your notebook:
 
-| Order | Notebook | Focus |
-|-------|----------|-------|
-| 1 | `livebooks/nx_examples.livemd` | tensors, defn, backends, Scholar |
-| 2 | `livebooks/axon_examples.livemd` | MNIST MLP → custom grad loop → CNN |
-| 3 | `livebooks/bumblebee_examples.livemd` | HF models: text/vision/embeddings |
+| Order | Source | Focus |
+|-------|--------|-------|
+| 1 | Ch 17 §17.3–17.7 | tensors, broadcasting, defn, autodiff |
+| 2 | Ch 19 §19.1–19.3 | MNIST MLP → custom grad loop → CNN |
+| 3 | Ch 20 §20.2–20.10 | HF models: text/vision/audio/embeddings |
+| 4 | [Bumblebee example Livebooks](https://github.com/elixir-nx/bumblebee/tree/main/examples) | end-to-end community recipes |
+
+Round out the week with Scholar (Ch 13 §13.4) — `Scholar.Cluster.KMeans.fit/3`
+on synthetic blobs takes five minutes and proves traditional ML shares the
+same tensors and backends.
 
 Then productionize:
 
-1. Run `examples/mnist_phoenix`: `mix setup && mix mnist.train && mix phx.server`.
-2. Read its four ML modules against Ch 20 (Model/Persistence/Serving/ServingManager).
+1. Build Ch 21's blueprint app: `mix phx.new mnist_phoenix --live`, add the
+   four ML modules from §21.3, train, serve.
+2. Read your four modules against Ch 21's lessons
+   (Model/Persistence/Serving/ServingManager).
 3. Modify one thing: batch size, backend, or add a probabilities endpoint.
 
-Backend selection reminder (Ch 17): EXLA everywhere for Bumblebee; EMLX only
+Backend selection reminder (Ch 18): EXLA everywhere for Bumblebee; EMLX only
 for plain Nx on Apple Silicon; BinaryBackend for CI/debugging.
 
 **Exit checklist:**
 
 - [ ] MNIST notebook trains to >95% test accuracy locally
-- [ ] mnist_phoenix serves predictions from the drawn canvas
+- [ ] Your blueprint app serves predictions from the drawn canvas
 - [ ] Can articulate what `Nx.Defn.grad` returns for a map container
 
 ## Phase 6 — Specialize (Weeks 7–8)
@@ -158,8 +165,8 @@ for plain Nx on Apple Silicon; BinaryBackend for CI/debugging.
 Pick ONE lane and go deep:
 
 - **Edge**: `mix nerves.new blinky`, burn to a Pi; wire one Circuits peripheral
-  (Ch 15). Stretch: AtomVM on an ESP32.
-- **Agents/RAG**: extend Ch 21's RAGPipeline with pgvector + Ollama adapter;
+  (Ch 16). Stretch: AtomVM on an ESP32.
+- **Agents/RAG**: extend Ch 22's RAGPipeline with pgvector + Ollama adapter;
   stream answers through a LiveView.
 - **Data platform**: Broadway pipeline from a queue into Ecto + Explorer
   analytics in Livebook (Operate mode attached to it).
@@ -203,9 +210,9 @@ Each checkpoint is observable — collect the evidence, don't self-certify:
 | Writing macros early | Functions + behaviours cover 95%; macros are last resort |
 | Skipping `mix format` | It's canonical; enable in CI |
 | Reaching for Redis for queues/jobs | Postgres-backed Oban usually suffices |
-| Double-encoding JSON with Req | Pass maps to `json:`; don't pre-call `Jason.encode!` (Ch 21) |
+| Double-encoding JSON with Req | Pass maps to `json:`; don't pre-call `Jason.encode!` (Ch 22) |
 | Assuming `unless` is fine | Deprecated — prefer `if not` / explicit `case` |
-| Using EMLX for Bumblebee notebooks | EXLA required today (Ch 17) |
+| Using EMLX for Bumblebee notebooks | EXLA required today (Ch 18) |
 | Expecting ORM-style implicitness | Ecto changesets are explicit by design |
 
 ### Migration Risk Register
@@ -263,11 +270,11 @@ Rule of thumb: never migrate data you cannot unmigrate, and ship dark
   huggingface.co/models?library=bumblebee
 - Livebook examples: github.com/livebook-dev/livebook/tree/main/examples
 
-**In this repo**
+**In this guide**
 
-- `livebooks/*.livemd` — companions for every Part
-- `examples/gradual_example/` — Ch 07 sandbox
-- `examples/mnist_phoenix/` — Ch 20 case study
+- Ch 02 §2.6 — the Erlang↔Elixir keyword map, plus checkpoint drills per chapter
+- Ch 07 §7.3 — the gradual-typing sandbox recipe (`typing_demo`)
+- Ch 21 §21.3 — the production serving blueprint (`mnist_phoenix`, assembled)
 
 ## The Final Message
 
