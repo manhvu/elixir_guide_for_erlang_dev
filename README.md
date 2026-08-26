@@ -1,5 +1,7 @@
 # From Erlang to Elixir
 
+![From Erlang to Elixir — A Practitioner's Guide to the BEAM Ecosystem](assets/banner.webp)
+
 ### A Practitioner's Guide to the BEAM Ecosystem
 
 > **You already know the hardest part: BEAM + OTP.**
