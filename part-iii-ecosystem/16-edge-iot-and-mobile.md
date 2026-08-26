@@ -3,7 +3,7 @@
 OTP is not limited to servers. Three stacks push BEAM toward hardware — each
 keeps the same process/supervision model at different scales.
 
-## 15.1 Mental Model First
+## 16.1 Mental Model First
 
 > - **Nerves** = BEAM on Linux (full OS)
 > - **AtomVM** = BEAM on microcontrollers (no OS)
@@ -20,7 +20,7 @@ flowchart TD
     MOB --> MOBILE["iOS / Android<br/>native UI"]
 ```
 
-## 15.2 Nerves — Embedded Linux Firmware
+## 16.2 Nerves — Embedded Linux Firmware
 
 Nerves cross-compiles your Elixir app + BEAM + a minimal Linux (Buildroot)
 into a firmware image. Boots straight into your supervision tree in ~3
@@ -109,7 +109,7 @@ iex> Nerves.Runtime.KV.get_all_active()   # firmware provenance
 No adb, no serial-console ritual (though UART remains the rescue hatch) —
 it's `remsh` with a power plug.
 
-## 15.3 AtomVM — Microcontrollers, No OS
+## 16.3 AtomVM — Microcontrollers, No OS
 
 AtomVM is a compact BEAM implementation (~200KB flash, ~100KB RAM) running
 directly on ESP32, STM32, RP2040:
@@ -147,7 +147,7 @@ let restarts absorb flaky buses. When a sensor fleet outgrows MCU limits the
 escape hatch is architectural, not linguistic: AtomVM nodes report to a
 Nerves gateway, which reports to your cluster.
 
-## 15.4 Mobile — Mob & Dala
+## 16.4 Mobile — Mob & Dala
 
 Both embed BEAM inside native iOS/Android apps with real native UI (not web
 views):
@@ -174,7 +174,7 @@ flowchart LR
 Your OTP skills apply directly: offline state machines, background sync, and
 fault-tolerant local services inside the app.
 
-## 15.5 The Same OTP Model Represents a Device
+## 16.5 The Same OTP Model Represents a Device
 
 The pattern that transfers: **a peripheral is a process.**
 
@@ -215,7 +215,7 @@ the range — `:rand.uniform/1` only accepts a positive integer bound, so
 sensor, actuator, connection, or device controller — all supervised,
 fault-tolerant, distributable.
 
-## 15.6 Supervision Tree for a Device
+## 16.6 Supervision Tree for a Device
 
 ```mermaid
 flowchart TD

@@ -30,10 +30,14 @@ You can prove identity to yourself:
 ```bash
 mix compile
 erl -pa _build/dev/lib/hello/ebin
-1> code:which(Hello).
-2> Hello:module_info().        % exports, attributes — a normal BEAM module
-3> Hello.add(1, 2).            % call it like any Erlang module
+1> code:which('Elixir.Hello').          % → "…/Elixir.Hello.beam"
+2> 'Elixir.Hello':module_info().        % exports, attributes — a normal BEAM module
+3> 'Elixir.Hello':add(1, 2).            % call it like any Erlang module
 ```
+
+(Note the quoted module name: in an Erlang shell, unquoted `Hello` parses
+as a *variable* — Elixir modules are always addressed as
+`'Elixir.Name'` from Erlang.)
 
 Your Elixir module is callable from Erlang as any other module — because it
 *is* one. (Names are atoms like `:"Elixir.Hello"`.)
@@ -44,29 +48,33 @@ A `.beam` file is a container of named chunks — and `beam_lib` opens it
 from either language. From an Erlang shell:
 
 ```erlang
-1> beam_lib:chunks("Elixir.Hello.beam", []).
+1> beam_lib:chunks("Elixir.Hello.beam", [attributes, compile_info, exports]).
 {ok,{'Elixir.Hello',
-     [{'Attr',...},{'AtU8',...},{'CInf',...},{'Dbgi',...},
-      {'ExpT',...},{'ImpT',...},{'Line',...},{'LocT',...},
-      {'LitT',...},{'StrT',...}]}}
-2> {ok, {_, [{exports, Exports}]}} =
-     beam_lib:chunks("Elixir.Hello.beam", [exports]),
-   lists:member({add, 2}, Exports).
-true
+     [{attributes,[{vsn,[...]}]},
+      {compile_info,[{version,"10.0.3"},
+                     {options,...},
+                     {source,"…/lib/hello.ex"}]},
+      {exports,[{'__info__',1},{add,2},{module_info,0},{module_info,1}]}]}}
 ```
+
+(`beam_lib:chunks/2` accepts the standard *aliases* — `abstract_code`,
+`attributes`, `compile_info`, `exports`, `imports`, … — not raw chunk IDs.)
 
 Chunks worth knowing by name:
 
 | Chunk | Content |
 |-------|---------|
-| `Dbgi` / `abstract_code` | debug info — reconstructable abstract format |
+| `Dbgi` (`debug_info`) | debug info — the source of `abstract_code` reconstruction |
 | `CInf` (`compile_info`) | compiler version, options, source path, timestamp |
 | `ExpT` (`exports`) | the interface Erlang tooling dispatches on |
 
 Ask for `abstract_code` and you get the **expanded** program: macros from
 Ch 06 are gone by now, and types were checked around Ch 07's stage. The
 forms come back as Erlang `erl_parse` trees, because at that point the
-code *is* Erlang-shaped.
+code *is* Erlang-shaped. One caveat: Elixir stores debug info in its own
+format, so `abstract_code` needs the Elixir compiler backend on the code
+path — run the query from `iex`/`mix`, or add Elixir's `elib` to an
+`erl` session, or you'll get `{error, {missing_backend, _, elixir_erl}}`.
 
 ### Prove It: Disassemble Both Sides
 
@@ -79,15 +87,20 @@ def add(a, b), do: a + b end`, then from an Erlang shell:
     beam_disasm:file("Elixir.Hello.beam").
 2> {function, add, 2, _Label, Asm} = lists:keyfind(add, 2, Funs).
 3> io:format("~p~n", [Asm]).
-[{label,11},
+[{label,10},
+ {line,[{location,"hello.ex",2}]},
+ {func_info,{atom,'Elixir.Hello'},{atom,add},2},
+ {label,11},
  {gc_bif,'+',{f,0},2,[{x,0},{x,1}],{x,0}},
  return]
 ```
 
-Two instructions: put both arguments through the same GC-safe `+`
-BIF your Erlang code compiles to. Hand-write the twin in pure Erlang
-(`add(A, B) -> A + B.`), disassemble it, and the opcode sequence matches.
-The only difference anywhere in either file: the module atom reads
+The hot path is two instructions: put both arguments through the same
+GC-safe `+` BIF your Erlang code compiles to (the `func_info` preamble is
+standard export trampoline boilerplate, present in every module).
+Hand-write the twin in pure Erlang (`add(A, B) -> A + B.`), disassemble it,
+and the opcode sequence matches modulo label numbers and line info. The
+only meaningful difference anywhere in either file: the module atom reads
 `'Elixir.Hello'`.
 
 ## 8.2 `.ex` vs `.exs`
@@ -250,8 +263,8 @@ Erlang.
    (Ch 07 diagnostics reference expanded call sites).
 2. Script: `.exs`. Library module: `.ex`.
 3. Add its `_build/<env>/lib/*/ebin` to the path and call
-   `:"Elixir.MyModule".fun(args)` — or just `MyModule:fun(args)` once the
-   alias atom resolves.
+   `'Elixir.MyModule':fun(Args).` from the Erlang shell (or
+   `:"Elixir.MyModule".fun(args)` from Elixir).
 4. `%Struct{}` patterns embed the field layout at each using module's
    compile time (a compile-time dependency), so dependents must recompile
    to see the new layout.

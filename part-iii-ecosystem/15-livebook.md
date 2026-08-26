@@ -5,7 +5,7 @@ executable code + data + ML, all backed by a live BEAM runtime. For an Erlang
 developer it doubles as something more interesting: a remote control for
 running production nodes.
 
-## 14.1 Setup
+## 15.1 Setup
 
 ```bash
 # macOS
@@ -21,7 +21,7 @@ New notebooks start blank; open any existing `.livemd` via "Open" → file,
 or "Open from URL" with a raw GitHub link — many ecosystem projects ship
 notebooks you can load straight from their repositories this way.
 
-## 14.2 Basics in Two Minutes
+## 15.2 Basics in Two Minutes
 
 1. **Cells** — markdown cells and Elixir cells. Evaluate with ▶ or
    `Shift+Enter`.
@@ -65,7 +65,7 @@ Nothing is hidden: the result is ordinary code you edit afterward. They
 double as teaching devices: the fastest way to learn the idiomatic
 incantation for a library you haven't memorized yet.
 
-## 14.3 Three Modes in One Tool
+## 15.3 Three Modes in One Tool
 
 ```mermaid
 flowchart TD
@@ -84,7 +84,7 @@ flowchart TD
   into Mix projects.
 - **Operate** — connect to running BEAM systems and inspect them live.
 
-## 14.4 Kino: Rich Outputs
+## 15.4 Kino: Rich Outputs
 
 ```elixir
 # Tables
@@ -107,11 +107,11 @@ Vl.new(width: 400, height: 300)
 # Kino.Process.render supervisor tree / app graph
 ```
 
-`Kino.Process.render_supervisor(MyApp.Supervisor)` draws what Ch 05 taught
+`Kino.Process.render_sup_tree(MyApp.Supervisor)` draws what Ch 05 taught
 you to read, straight from the live node — supervision trees as diagrams,
 not `:sys.get_state` dumps.
 
-## 14.5 The Killer Feature for Erlang Devs: Operate Mode
+## 15.5 The Killer Feature for Erlang Devs: Operate Mode
 
 Livebook can attach to a **running node** (same cookie):
 
@@ -123,7 +123,7 @@ Livebook can attach to a **running node** (same cookie):
 # Running against prod:
 Process.whereis(MyApp.Repo) |> :sys.get_state()
 :observer.start()                       # full observer in the browser
-Kino.Process.render(App.Supervisor)     # supervision tree as a diagram
+Kino.Process.render_sup_tree(App.Supervisor)     # supervision tree as a diagram
 ```
 
 This replaces a whole category of remote-shell debugging sessions with
@@ -159,7 +159,7 @@ token = System.fetch_env!("LB_GITHUB_TOKEN")
 Secrets never appear in notebook text, so `.livemd` files stay commit-safe —
 the same discipline as `runtime.exs` env lookups (Ch 09), one level down.
 
-## 14.6 Executable Knowledge
+## 15.6 Executable Knowledge
 
 > **Markdown + Code + Data + Visualization + Runtime = executable knowledge**
 
@@ -198,7 +198,7 @@ afterward. Compare with scrolling a shell history nobody can rerun.
 - [Smart cells](https://hexdocs.pm/kino/smart-cell-definitions.html) —
   no-code cells that generate Elixir for DB connections, charts, and more
 - Exercise idea: attach a Livebook to `iex --sname dev` on your machine,
-  run `Kino.Process.render_supervisor(Process.whereis(MyApp.Supervisor))`,
+  run `Kino.Process.render_sup_tree(MyApp.Supervisor)`,
   and keep the notebook as your first ops runbook
 
 ## Checkpoint

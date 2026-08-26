@@ -126,9 +126,11 @@ flowchart LR
 ```
 
 Compensation returns decide each step's outcome: `:retry` (bounded by
-`max_retries`, default 5, optional `backoff` delays), `{:continue, value}`
-(substitute a fallback and carry on), `:ok` (accept the failure, proceed to
-rollback), or `{:error, reason}` (fail the whole reactor).
+`max_retries` — unlimited by default, so set it explicitly when retries
+have a cost; an optional `backoff` callback delays attempts),
+`{:continue, value}` (substitute a fallback and carry on), `:ok` (accept
+the failure, proceed to rollback), or `{:error, reason}` (fail the whole
+reactor).
 
 Around the core: `compose` for sub-reactors, `switch`/`map` control-flow
 steps, `where`/`guard` conditions, telemetry middleware out of the box, and
@@ -221,7 +223,6 @@ agent.state.status   #=> :triaged — tested without any process running
 
 # As a process — supervised, addressable, signal-driven:
 {:ok, pid} = Support.Jido.start_agent(Support.TicketAgent, id: "T-42")
-pid = Support.Jido.whereis("T-42")
 
 {:ok, agent} =
   Jido.AgentServer.call(pid,
@@ -237,8 +238,8 @@ in behind the same interface (`Direct` today; an FSM strategy when behavior
 is a `gen_statem`-shaped lifecycle).
 
 > **From Erlang you know:** every running agent is an ordinary supervised
-> process. `start_agent` registers it, `whereis` finds it, Observer shows
-> it, killing it exercises the supervisor — all the Ch 01 machinery applies
+> process. `start_agent` registers it, Observer shows it, killing it
+> exercises the supervisor — all the Ch 01 machinery applies
 > unchanged. What Jido adds is discipline around the callback: validated
 > inputs, explicit effects, and lookup that scales past a local name table.
 

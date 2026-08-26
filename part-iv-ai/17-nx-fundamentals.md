@@ -7,7 +7,7 @@ everything in Part IV.
 > **What if Elixir could describe numerical computation while specialized
 > backends decide how to execute it?**
 
-## 16.1 The Four Abstractions
+## 17.1 The Four Abstractions
 
 | Abstraction | Purpose | Key Insight |
 |-------------|---------|-------------|
@@ -30,7 +30,7 @@ binary once it exceeds ~64 bytes. Your Erlang binary instincts carry over:
 
 | Erlang concept | Nx equivalent (BinaryBackend) |
 |----------------|-------------------------------|
-| `<<1.5::float-32>>` | `Nx.from_binary(bin, {:f, 32})` |
+| `<<1.5:32/float>>` | `Nx.from_binary(bin, {:f, 32})` |
 | `binary_part/3` | `Nx.slice/3` |
 | `byte_size/1` | `Nx.byte_size/1` |
 
@@ -46,7 +46,7 @@ Consequences worth internalizing:
   BEAM terms and typed tensors without transcoding; this is how Scidata and
   Ch 21's persistence layer feed Nx.
 
-## 16.2 Setup
+## 17.2 Setup
 
 Everything in this chapter runs in a Livebook cell (or `iex` after
 `Mix.install` has executed once per session):
@@ -63,7 +63,7 @@ First evaluation compiles dependencies (slow); later cells are instant. If
 you skip a native backend entirely, plain `{:nx, "~> 0.13"}` alone works
 everywhere on `Nx.BinaryBackend`.
 
-## 16.3 Tensor Basics
+## 17.3 Tensor Basics
 
 ```elixir
 iex> Nx.tensor([1, 2, 3])
@@ -106,13 +106,15 @@ Nx.add(matrix, 100)      # scalar broadcast
 ```
 
 The rule, made concrete: dimensions align **from the right**; missing or
-size-1 dims stretch to match. Think of broadcasting as the vectorized
-replacement for the nested list comprehensions you would otherwise write:
+size-1 dims stretch to match; a mismatch where neither side is 1 is an
+error. Think of broadcasting as the vectorized replacement for the nested
+list comprehensions you would otherwise write:
 
 ```elixir
 # {2, 3}  + {3}    → {2, 3}    row vector onto every row
 # {2, 3}  + {2, 1} → {2, 3}    column vector onto every column
-# {4, 1, 3} + {2, 3} → error   leading dims disagree (4 vs 2)
+# {4, 1, 3} + {2, 3} → {4, 2, 3}   the size-1 dim stretches…
+# {4, 3} + {2, 3}    → error       …but 4 vs 2 with no 1 anywhere fails
 
 iex> col = Nx.tensor([[10], [20]])             # shape {2, 1}
 iex> Nx.shape(Nx.add(Nx.iota({2, 3}), col))
@@ -143,15 +145,16 @@ wider beats narrower:
 | Expression | Result type | Watch out |
 |------------|-------------|-----------|
 | s64 + f32 | f32 | ints lose precision past 2^53 |
-| u8 + u8 | u8 | silent wraparound on overflow |
+| u8 + u8 (element-wise) | u8 | silent wraparound on overflow |
 | f32 + bf16 | f32 | bf16 rounds up to f32 |
 | int tensor + float scalar | float | scalar adopts tensor family |
 
 ```elixir
+iex> a = Nx.tensor([200], type: {:u, 8})
+iex> Nx.add(a, a)
+#=> #Nx.Tensor<u8[1] [144]>   element-wise ops wrap mod 256!
 iex> Nx.sum(Nx.tensor([200, 200], type: {:u, 8}))
-#=> 144  (wrapped mod 256!)
-iex> Nx.astype(Nx.tensor([200, 200], type: {:u, 8}), {:s, 32}) |> Nx.sum()
-#=> 400
+#=> #Nx.Tensor<u32 400>       but reductions PROMOTE instead — no wrap
 ```
 
 Linear algebra:
@@ -175,7 +178,7 @@ Nx.concatenate([t1, t2], axis: 0)
 Nx.stack([t1, t2])         # adds new axis
 ```
 
-## 16.4 `defn` — Compilable Numerical Functions
+## 17.4 `defn` — Compilable Numerical Functions
 
 `defn` restricts Elixir to a tensor-safe subset that can be JIT-compiled,
 differentiated, and inspected:
@@ -242,17 +245,19 @@ control flow, suspect a vectorized formulation exists — unlearning the
 recursive-accumulator reflex is most of the migration effort here.
 
 Observability survives compilation via **hooks** — the `io:format` of
-tensor programs, callable even under EXLA:
+tensor programs, callable even under EXLA. (`hook/2` comes from
+`Nx.Defn.Kernel`, already in scope via `import Nx.Defn`; the data passes
+through unchanged):
 
 ```elixir
 defn inspected(x) do
   x
-  |> Nx.Defn.hook(&IO.inspect(Nx.shape(&1), label: "post-linear"))
+  |> hook(&IO.inspect(Nx.shape(&1), label: "post-linear"))
   |> relu()
 end
 ```
 
-## 16.5 Automatic Differentiation
+## 17.5 Automatic Differentiation
 
 Reverse-mode autodiff over parameter containers (tuples/maps/lists):
 
@@ -322,7 +327,7 @@ armor, not style.
 Note for Nx 0.13+: `Nx.Defn.jacobian/2` and `vmap/2` were removed — Nx ops
 are naturally batched, so an `mlp/2` already runs across a batch dimension.
 
-## 16.6 Performance Tips
+## 17.6 Performance Tips
 
 | Tip | Why |
 |-----|-----|
@@ -334,7 +339,7 @@ are naturally batched, so an `mlp/2` already runs across a batch dimension.
 | Compile with fixed shapes | `compile: [batch_size: 32]` lets XLA specialize |
 | Profile with `print_expr/2` | See the fused computation graph |
 
-## 16.7 Serialization and Named Axes
+## 17.7 Serialization and Named Axes
 
 Persistence reduces to binaries plus metadata. `Nx.serialize/1` is the
 reference implementation — simple, not fast; fine for configs and tests:

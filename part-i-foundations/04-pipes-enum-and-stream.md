@@ -32,10 +32,10 @@ Two conventions to absorb with the table:
 1. **Predicates end in `?`** (`Enum.all?`, `Enum.member?`) — boolean-ish
    functions read like questions. You'll start writing your own predicates
    this way within days.
-2. **Data goes first.** Argument order puts the collection *last*... wait,
-   other way around: collection *first*, function last. That inversion vs
-   `lists:` is exactly what makes pipes work (§4.2) — the piped value lands
-   in the first argument slot.
+2. **Data goes first.** The collection is always the *first* argument and
+   the function/callback comes last. That inversion vs `lists:` is exactly
+   what makes pipes work (§4.2) — the piped value lands in the first
+   argument slot.
 
 ### Enum Works on More Than Lists
 
@@ -136,10 +136,10 @@ of walking pointers, rebuilt immutably at each level:
 ```elixir
 iex> user = %{name: "Ada", prefs: %{theme: "light", lang: "en"}}
 iex> put_in(user.prefs.theme, "dark")
-%{name: "Ada", prefs: %{lang: "en", theme: "dark"}}
+%{name: "Ada", prefs: %{theme: "dark", lang: "en"}}
 
 iex> update_in(user.prefs.lang, &String.upcase/1)
-%{name: "Ada", prefs: %{lang: "EN", theme: "light"}}
+%{name: "Ada", prefs: %{theme: "light", lang: "EN"}}
 ```
 
 The dotted syntax works when keys are static; for runtime-computed paths,
@@ -238,14 +238,14 @@ map→filter over 100k numbers:
 flowchart TB
     subgraph EAGER["Enum — eager: each step materializes"]
         direction LR
-        E1["1..100_000"] --> E2["map ×2<br/>(100_000-elem list)"]
-        E2 --> E3["filter > 50<br/>(~100_000-elem list)"]
+        E1["1..100_000"] --> E2["map ×100<br/>(100_000-elem list)"]
+        E2 --> E3["filter > 500<br/>(~100_000-elem list)"]
         E3 --> E4["take 5<br/>FINALLY stops"]
     end
     subgraph LAZY["Stream — lazy: one element flows at a time"]
         direction LR
-        L1["1..100_000"] -.->|"pull"| L2["map ×2"]
-        L2 -.-> L3["filter > 50"]
+        L1["1..100_000"] -.->|"pull"| L2["map ×100"]
+        L2 -.-> L3["filter > 500"]
         L3 -.->|"enough! stop pulling"| L4["take 5"]
     end
     style EAGER fill:#ffebee
@@ -254,14 +254,14 @@ flowchart TB
 
 ```elixir
 # eager: maps/filters ALL 100_000 before taking 5
-1..100_000 |> Enum.map(&(&1 * 2)) |> Enum.filter(&(&1 > 50)) |> Enum.take(5)
+1..100_000 |> Enum.map(&(&1 * 100)) |> Enum.filter(&(&1 > 500)) |> Enum.take(5)
 
 # lazy: stops after enough elements pass — never touches most of the range
-1..100_000 |> Stream.map(&(&1 * 2)) |> Stream.filter(&(&1 > 50)) |> Enum.take(5)
-#=> [52, 54, 56, 58, 60]
+1..100_000 |> Stream.map(&(&1 * 100)) |> Stream.filter(&(&1 > 500)) |> Enum.take(5)
+#=> [600, 700, 800, 900, 1000]
 ```
 
-Both return `[52, 54, 56, 58, 60]`; the lazy version allocates no
+Both return `[600, 700, 800, 900, 1000]`; the lazy version allocates no
 intermediate lists and short-circuits after the fifth match.
 
 Infinite sequences are where streams stop being an optimization and become a
@@ -271,13 +271,13 @@ different capability entirely:
 iex> stream =
 ...>   Stream.iterate(1, &(&1 + 1))   # infinite: 1, 2, 3, ...
 ...>   |> Stream.map(&(&1 * 2))       # 2, 4, 6, ...
-...>   |> Stream.filter(&(&1 > 100))  # 102, 104, ...
+...>   |> Stream.filter(&(&1 > 1000)) # 1002, 1004, ...
 
 iex> Enum.take(stream, 10)
-[102, 104, 106, 108, 110, 112, 114, 116, 118, 120]
+[1002, 1004, 1006, 1008, 1010, 1012, 1014, 1016, 1018, 1020]
 
 iex> stream |> Enum.take(10) |> Enum.sum()
-1110
+10110
 ```
 
 Note the composition itself is instant (`Stream.iterate` on an infinite

@@ -5,7 +5,7 @@ process tree, so everything you know about supervision applies. This chapter
 covers the API, then assembles a complete production blueprint — an MNIST
 serving Phoenix app — module by module.
 
-## 20.1 Why Batching Matters
+## 21.1 Why Batching Matters
 
 ```mermaid
 flowchart TD
@@ -37,12 +37,12 @@ telemetry (§21.2) shows batches filling early. And batching is not always
 a win: rare, latency-bound calls (a nightly cron job) gain nothing from
 waiting for company.
 
-## 20.2 The API
+## 21.2 The API
 
 Wrap any function as a serving:
 
 ```elixir
-{_, predict_fn} = Axon.build(mnist_model)
+{init_fn, predict_fn} = Axon.build(mnist_model)
 
 # Keep captured params on the binary backend so Nx can inline them into JIT
 params =
@@ -67,23 +67,24 @@ Start it supervised:
 Call it:
 
 ```elixir
-# simple (creates its own batch of 1)
-Nx.Serving.run(serving, image)
+# simple (executes inline in the calling process — wrap input in a batch):
+Nx.Serving.run(serving, Nx.Batch.concatenate([image]))
 
-# through the named, batching process:
+# through the named, batching process (joins other concurrent callers):
 Nx.Serving.batched_run(:mnist_classifier, Nx.Batch.concatenate([image]))
 ```
 
 Client-side streaming decouples submitting work from consuming results —
-wrap a serving and `run/2` returns a lazy stream:
+wrap a serving and `run/2` returns a lazy stream of `{:batch, output,
+metadata}` events:
 
 ```elixir
 streaming = Nx.Serving.streaming(serving)
 
-stream = Nx.Serving.run(streaming, image)
+stream = Nx.Serving.run(streaming, Nx.Batch.concatenate([image]))
 
-for result <- stream do
-  send(self(), {:chunk, result.data})
+for {:batch, output, _metadata} <- stream do
+  send(self(), {:chunk, output})
 end
 ```
 
@@ -104,11 +105,13 @@ named servings (per model variant or tenant) and let routing spread load.
 Shutdown honors supervisor semantics — give the child a sensible `shutdown`
 value so in-flight batches drain on deploy.
 
-Telemetry: `[:nx, :serving, :batch_size]`, `[:nx, :serving, :latency]` —
-attach handlers for dashboards. Multiple models = multiple named servings.
+Telemetry: `[:nx, :serving, :execute]`, `[:nx, :serving, :preprocessing]`,
+`[:nx, :serving, :postprocessing]` (span events with `:start`/`:stop`
+suffixes carrying `duration`) — attach handlers for dashboards. Multiple
+models = multiple named servings.
 Scale horizontally behind a load balancer.
 
-## 20.3 Case Study: A Production MNIST Serving App
+## 21.3 Case Study: A Production MNIST Serving App
 
 The blueprint: a Phoenix app that trains an Axon MLP via a mix task,
 persists weights, and serves predictions through a supervised `Nx.Serving`.
@@ -249,8 +252,9 @@ ready for LiveDashboard or any metrics backend:
 :telemetry.attach_many(
   "serving-metrics",
   [
-    [:nx, :serving, :batch_size],
-    [:nx, :serving, :latency]
+    [:nx, :serving, :execute, :stop],
+    [:nx, :serving, :preprocessing, :stop],
+    [:nx, :serving, :postprocessing, :stop]
   ],
   fn event, measurements, _meta, _cfg ->
     Logger.info("#{inspect(event)}: #{inspect(measurements)}")
@@ -288,7 +292,7 @@ Deployment notes specific to EXLA-based releases:
 - Keep backend selection in one place (here, `ServingManager.init/1`) so a
   platform swap is reviewable as a one-line diff.
 
-## 20.4 A Reviewer's Checklist for Inference Services
+## 21.4 A Reviewer's Checklist for Inference Services
 
 Before shipping any `Nx.Serving`-based service, walk this list — each row
 maps back to material above:

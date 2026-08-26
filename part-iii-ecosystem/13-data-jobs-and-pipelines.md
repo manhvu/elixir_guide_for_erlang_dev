@@ -63,7 +63,9 @@ defmodule MyApp.Workers.NightlyRollup do
   use Oban.Worker,
     queue: :reports,
     max_attempts: 3,
-    unique: [period: :infinity, states: [:available, :scheduled]]
+    # :infinity = duplicate-suppressed as long as the row exists;
+    # :all covers every state so a re-enqueue race can't slip through
+    unique: [period: :infinity, states: :all]
 
   @impl true
   def perform(_job), do: Reports.rollup_daily()
@@ -82,7 +84,9 @@ end
 
 `unique:` declares intent at the job level — same args + same queue within
 the period inserts nothing new, closing the double-enqueue race of
-hand-rolled queues. `Oban.Testing` makes workers deterministic in tests.
+hand-rolled queues. (Prefer the named groups like `:all`/`:incomplete`
+over hand-listing states — partial explicit lists are deprecated and now
+warn at compile time.) `Oban.Testing` makes workers deterministic in tests.
 
 ## 13.2 Broadway & GenStage — Backpressured Pipelines
 
@@ -93,7 +97,7 @@ opinionated ingestion pipelines on top:
 ```mermaid
 flowchart LR
     K["Kafka /<br/>SQS / RabbitMQ"] --> PR["Producer(s)<br/>buffer events"]
-    PR -->|"demand-driven:<br/>consumers ask for N"| PROC["Processor stages<br/>concurrency × N\lper-message work\l"]
+    PR -->|"demand-driven:<br/>consumers ask for N"| PROC["Processor stages<br/>concurrency × N<br/>per-message work"]
     PROC --> BAT["Batcher<br/>size 100 / timeout 50ms"]
     BAT --> SINK["Sink<br/>(DB bulk insert,<br/>API call, storage)"]
     PROC -.->|"slow consumer ⇒<br/>producer holds back"| PR
@@ -200,12 +204,15 @@ processed *in order* (all state changes for one user), route them to the
 same processor with `partition_by`:
 
 ```elixir
-processors: [
-  default: [
-    concurrency: 20,
-    partition_by: fn message ->
-      message.data.user_id     # shape depends on your producer
-    end
+# the processors option of Broadway.start_link/2
+[
+  processors: [
+    default: [
+      concurrency: 20,
+      partition_by: fn message ->
+        message.data.user_id     # shape depends on your producer
+      end
+    ]
   ]
 ]
 ```
@@ -240,10 +247,13 @@ iex> alias Explorer.Series, as: S
 iex> df = DF.new(name: ["ada", "grace", "alan"], age: [36, 45, 41])
 
 # filter + project — Series ops run vectorized in Rust, not row-by-row in Elixir
-iex> df |> DF.filter(S.greater(age, 40)) |> DF.pull(:name)
-#Explorer.Series<[string: ["grace", "alan"]]>
+iex> df |> DF.filter(age > 40) |> DF.pull(:name)
+#Explorer.Series<
+  Polars[2]
+  string ["grace", "alan"]
+>
 
-iex> DF.summarise(df, mean_age: S.mean(age))
+iex> DF.summarise(df, mean_age: mean(age))
 ```
 
 Mental model: `DataFrame`/`Series` operations describe transformations;

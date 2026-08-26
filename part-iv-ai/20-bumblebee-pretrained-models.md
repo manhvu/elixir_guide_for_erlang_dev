@@ -3,7 +3,7 @@
 Bumblebee runs Hugging Face models directly in Elixir — **zero Python, zero
 conversion**. Models download on first run (~6MB–2GB) and cache locally.
 
-## 19.1 Setup & Backend Rule
+## 20.1 Setup & Backend Rule
 
 ```elixir
 Mix.install([
@@ -54,7 +54,7 @@ Linux; override with `config :bumblebee, :cache_dir`). First load fetches
 and verifies; later loads reuse. Deployments point the cache at a mounted
 volume and pre-warm it during image build so nodes start inference-ready.
 
-## 19.2 Text Classification (BERT)
+## 20.2 Text Classification (BERT)
 
 ```elixir
 {:ok, model_info} =
@@ -80,7 +80,7 @@ guard clauses for uncertainty. Lists batch naturally,
 `Nx.Serving.run(serving, [text1, text2])`; handy in notebooks, while traffic
 at scale belongs behind a supervised serving process (Ch 21).
 
-## 19.3 Zero-Shot Classification
+## 20.3 Zero-Shot Classification
 
 Classify into *arbitrary* labels without task-specific training (NLI-based:
 premise vs "This text is about {label}", entailment scoring):
@@ -102,7 +102,7 @@ rather than weights: revise the taxonomy by editing the list, no retraining.
 Expect softer score distributions than from fine-tuned classifiers —
 calibrate thresholds on your own texts before trusting absolute numbers.
 
-## 19.4 Text Generation (GPT-2)
+## 20.4 Text Generation (GPT-2)
 
 ```elixir
 {:ok, model_info} = Bumblebee.load_model({:hf, "openai-community/gpt2"})
@@ -114,7 +114,7 @@ gen_config =
   Bumblebee.configure(gen_config,
     max_new_tokens: 100,
     temperature: 0.7,
-    extra_config: %{"top_k" => 50}
+    top_k: 50
   )
 
 serving =
@@ -159,9 +159,13 @@ serving =
     defn_options: [compiler: EXLA, client: :host]
   )
 
+# run/2 now returns a lazy Stream — one chunk per token/step,
+# each carrying the cumulative text so far:
 stream_result = Nx.Serving.run(serving, prompt)
-#=> [%{results: [%{text: partial}]}, ...]   # one chunk per token/step,
-#                                            # cumulative text per chunk
+Enum.each(stream_result, fn chunk ->
+  [%{text: partial}] = chunk.results
+  IO.write(partial)
+end)
 ```
 
 Consume chunks in `handle_info` and push deltas to the browser.
@@ -171,7 +175,7 @@ no assembly logic. Pipe deltas through PubSub: serving → broadcast →
 LiveView → browser, while the serving process keeps admitting other
 requests the whole time.
 
-## 19.5 Vision: Image Classification & Embeddings
+## 20.5 Vision: Image Classification & Embeddings
 
 ```elixir
 # Classification with ViT (~86M params, ImageNet)
@@ -222,7 +226,7 @@ executables pin shapes — `compile: [batch_size: 1]` trades batching
 flexibility for steady single-request latency, the right trade until volume
 proves otherwise.
 
-## 19.6 NER and Question Answering
+## 20.6 NER and Question Answering
 
 ```elixir
 # Named Entity Recognition
@@ -237,7 +241,8 @@ Nx.Serving.run(serving, "Apple Inc. is based in Cupertino, California.")
 ```
 
 Aggregation strategies: `:simple` (per-token), `:same` (merge consecutive
-same-label subwords — default for NER), plus `:first`, `:max`, `:average`.
+same-label subwords — the usual NER choice), plus `:first`, `:max`,
+`:average`.
 
 Why aggregation exists: WordPiece splits "Cupertino" into subword tokens,
 each scored independently. `:same` stitches consecutive same-label subwords
@@ -255,10 +260,10 @@ Nx.Serving.run(serving, %{
   question: "What does Elixir run on?",
   context: "Elixir runs on the BEAM VM, which provides massive concurrency."
 })
-#=> %{answer: "the BEAM VM", score: 0.95, start: 11, end: 20}
+#=> %{results: [%{text: "the BEAM VM", score: 0.95, start: 11, end: 20}]}
 ```
 
-## 19.7 Text Embeddings for Semantic Search
+## 20.7 Text Embeddings for Semantic Search
 
 ```elixir
 {:ok, model_info} =
@@ -311,12 +316,14 @@ documents; graduate to pgvector/HNSW only when measurement says so.
 Calibrate "similar" thresholds per model and corpus — 0.3+ often relates for
 MiniLM-class encoders, but trust your data over folklore.
 
-## 19.8 Stable Diffusion (GPU Recommended)
+## 20.8 Stable Diffusion (GPU Recommended)
 
 Multi-component load; bfloat16 halves memory (~4GB VRAM for SD 1.5):
 
 ```elixir
-repo_id = "runwayml/stable-diffusion-v1-5"
+# NOTE: the original "runwayml/stable-diffusion-v1-5" repo was taken down;
+# the community mirror lives under the stable-diffusion-v1-5 org:
+repo_id = "stable-diffusion-v1-5/stable-diffusion-v1-5"
 opts = [type: :bf16]
 
 {:ok, tokenizer} = Bumblebee.load_tokenizer({:hf, "openai/clip-vit-large-patch14"})
@@ -358,7 +365,7 @@ the unconditional branch steers composition. Keep `num_images_per_prompt`
 consistent with `compile: [batch_size: ...]`, or shape specialization will
 recompile per mismatch.
 
-## 19.9 Model Selection Cheat Sheet
+## 20.9 Model Selection Cheat Sheet
 
 | Task | Model | Size |
 |------|-------|------|
@@ -373,7 +380,7 @@ recompile per mismatch.
 | Speech→text | `openai/whisper-tiny` → `-base` → `-small` | 39/142/466MB |
 | Text embed | `sentence-transformers/all-MiniLM-L6-v2` | 90MB |
 | Text embed | `sentence-transformers/all-mpnet-base-v2` | 420MB |
-| Text-to-image | `runwayml/stable-diffusion-v1-5` | 4GB+ |
+| Text-to-image | `stable-diffusion-v1-5/stable-diffusion-v1-5` | 4GB+ |
 
 Browse more: <https://huggingface.co/models?library=bumblebee>
 
@@ -384,7 +391,7 @@ paths want distilled checkpoints (DistilBERT, MiniLM); offline
 quality-maximal jobs can afford bart-large. Read each model card's license
 before shipping.
 
-## 19.10 Speech-to-Text With Whisper
+## 20.10 Speech-to-Text With Whisper
 
 Same triple, audio edition: the featurizer turns PCM samples into log-mel
 spectrograms; the decoder emits text tokens autoregressively.

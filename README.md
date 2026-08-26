@@ -91,6 +91,16 @@ syntax and tooling layer differ.
 | [23](part-v-practice/23-architecture-philosophy.md) | Architecture Philosophy | BEAM orchestrates; specialized runtimes compute |
 | [24](part-v-practice/24-migration-roadmap.md) | The Migration Roadmap | 8-week step-by-step plan with checklists |
 
+### Part VI — Under the Hood: Deep Dives
+
+| Ch | Title | What You'll Learn |
+|----|-------|-------------------|
+| [25](part-vi-under-the-hood/25-processes-deep-dive.md) | Processes Deep Dive | Spawn, mailboxes, links, monitors, exit signals |
+| [26](part-vi-under-the-hood/26-genserver-deep-dive.md) | GenServer Under the Microscope | The call protocol decoded, timeouts, `terminate`, debugging |
+| [27](part-vi-under-the-hood/27-supervision-deep-dive.md) | Supervisors Deep Dive | Child specs, strategies, restart budgets, shutdown order |
+| [28](part-vi-under-the-hood/28-pattern-matching-deep-dive.md) | Pattern Matching Deep Dive | How `=` executes, pins, maps/structs, binary segments |
+| [29](part-vi-under-the-hood/29-otp-wisdom.md) | OTP Wisdom | Fail fast, isolation, matching as design, sagas/Reactor |
+
 ---
 
 ## How to Read This Book
@@ -100,6 +110,10 @@ Ch 01 → 02 → 03 → 04 → 09 → 10 → 24.
 
 **Deep dive** (you want the full ecosystem picture):
 Read straight through. Each chapter ends with a checkpoint.
+
+**Under the hood track** (you want to know exactly how it works):
+Part VI — Ch 25 → 26 → 27 → 28 → 29. Self-contained deep dives; drop in
+whenever a mechanism surprises you, or read as a unit after Ch 14.
 
 **Hands-on track** (learn by running things):
 Type and run every chapter's **Step-by-step** blocks as you read.

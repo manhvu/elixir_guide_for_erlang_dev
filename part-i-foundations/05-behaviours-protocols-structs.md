@@ -24,6 +24,8 @@ A behaviour is a module contract: callbacks a module must implement.
 -module(json_serializer).
 -behaviour(serializer).
 
+-export([serialize/1, deserialize/1]).
+
 serialize(Term) -> jiffy:encode(Term).
 deserialize(Bin) -> jiffy:decode(Bin).
 ```
@@ -395,7 +397,8 @@ Notes worth internalizing:
 - Multi-clause functions pattern-match structs exactly like records —
   `%User{name: nil}` clauses replace `#user{name = undefined}` guards.
 - `__MODULE__` inside its own module keeps copy-paste renames painless.
-- `struct!/2` updates only existing keys — enforced at compile time.
+- `struct!/2` updates only existing keys — an unknown key raises `KeyError`
+  at the call site instead of silently growing the struct.
 - Updating uses `%{user | field: value}` — never mutates, returns new struct;
   the update syntax raises on unknown fields, catching typos like
   `%{user | emial: ...}` immediately.

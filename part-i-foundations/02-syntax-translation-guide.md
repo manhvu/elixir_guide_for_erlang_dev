@@ -123,8 +123,9 @@ defmodule MyApp.Utils do
 end
 ```
 
-Compare with its Erlang twin from §2.1's table: identical recursion shape,
-identical pattern-matching-on-clauses. Differences are punctuation: no
+The Erlang twin you'd write (`retry(Fun, N) -> case Fun() of ... end`,
+clauses and all) has an identical recursion shape: pattern-matching-on-
+clauses, first clause the base case. Differences are punctuation: no
 terminating dot, clauses separated implicitly by newline, `fun.()` instead of
 `(Fun)()`.
 
@@ -359,7 +360,8 @@ threshold = 10
 over? = fn x -> x > threshold end    # threshold is baked in HERE
 
 threshold = 999                      # rebinds the outer name only
-over?.(50)                           #=> false — the fn still sees 10
+over?.(50)                           #=> true — still comparing against 10!
+                                     #   (a live binding would give false)
 ```
 
 The Erlang equivalent behaves identically (`Over = fun(X) -> X > Threshold
@@ -412,8 +414,10 @@ iex> 5 / 1        #=> 5.0   ← always float, even when evenly divisible!
 iex> div(5, 2)    #=> 2
 iex> rem(5, 2)    #=> 1
 iex> 2 ** 10      #=> 1024
-iex> round(3.6); trunc(3.6); floor(3.6); ceil(3.6)
-4; 3; 3; 4
+iex> round(3.6)   #=> 4      (Kernel — returns an integer)
+iex> trunc(3.6)   #=> 3
+iex> Float.floor(3.6)  #=> 3.0   (Float module — returns a float)
+iex> Float.ceil(3.6)   #=> 4.0
 ```
 
 ### Equality: `==` vs `===`
@@ -468,8 +472,8 @@ iex> ~S"#{no_interp}"     # raw string, no interpolation/escapes
 "\#{no_interp}"
 iex> ~w(a b c)            # word list — splits on whitespace
 ["a", "b", "c"]
-iex> ~r\d+/               # Regex struct
-~r\d+/
+iex> ~r/\d+/              # Regex struct
+~r/\d+/
 iex> ~U[2026-08-25 12:00:00Z] |> DateTime.to_date()
 ~D[2026-08-25]
 ```
@@ -485,7 +489,7 @@ stringly-typed dates:
 iex> ~D[2026-08-25]                 # Date struct
 ~D[2026-08-25]
 iex> ~T[09:41:00.123]               # Time (microsecond precision)
-~T[09:41:00.123000]
+~T[09:41:00.123]
 iex> ~N[2026-08-25 09:41:00]        # NaiveDateTime — no timezone attached
 ~N[2026-08-25 09:41:00]
 iex> ~U[2026-08-25 09:41:00Z]       # DateTime — UTC enforced at build time
@@ -592,8 +596,8 @@ This is THE gotcha. The word `"string"` means opposite things:
 ```mermaid
 flowchart TD
     Q{"double or single quotes?"}
-    Q -->|"\"abc\""| BIN["UTF-8 BINARY<br/><<97, 98, 99>><br/>Elixir's default \"string\"<br/>≈ Erlang <<\"abc\">>"]
-    Q -->|"'abc' or ~c\"abc\""| CL["CHARLIST<br/>[97, 98, 99]<br/>list of codepoints<br/>≈ Erlang \"abc\""]
+    Q -->|"#quot;abc#quot;"| BIN["UTF-8 BINARY<br/><<97, 98, 99>><br/>Elixir's default #quot;string#quot;<br/>≈ Erlang <<#quot;abc#quot;>>"]
+    Q -->|"'abc' or ~c#quot;abc#quot;"| CL["CHARLIST<br/>[97, 98, 99]<br/>list of codepoints<br/>≈ Erlang #quot;abc#quot;"]
 ```
 
 ```elixir
@@ -601,20 +605,25 @@ iex> byte_size("abc")          # binary: size in bytes
 3
 iex> "abc" == <<"abc">>
 true
-iex> 'abc' ++ [100]            # charlist: plain list ops work
-'abcd'
+iex> ~c"abc" ++ ~c"d"          # charlist: plain list ops work
+~c"abcd"
 ```
 
 Charlists exist mainly for Erlang interop (some OTP APIs want them) — reach
-for `~c""` when you need them explicitly.
+for `~c""` when you need them explicitly. Note that bare single-quoted
+literals like `'abc'` are **soft-deprecated as of Elixir 1.20**: they still
+work, but the compiler nudges you toward the `~c` sigil, and new code should
+always use `~c"..."`.
 
 **2. No semicolons or dots.** Commas separate arguments; newlines separate
 expressions within blocks. Clause sequences are just consecutive heads.
 
-**3. Named function calls need parentheses** (`add(1, 2)`), while zero-arity
-ones often don't (`self()` works, so does `Node.self`). Ambiguous-looking
-calls without parens trigger compiler warnings now — keep parens except
-for well-known zero-arity reads.
+**3. Parentheses are optional — but keep them.** Elixir lets you drop parens
+on named calls (`add 1, 2` parses fine) and on many zero-arity reads
+(`Node.self`). House style — and `mix format` — keeps them (`add(1, 2)`),
+because ambiguous-looking calls without parens trigger compiler warnings.
+Coming from Erlang where parens are mandatory, the discipline transfers
+unchanged: just write them.
 
 **4. Module names are CamelCase aliases**, resolved at compile time. And the
 escape hatch always works: `:gen_server.start_link(...)` — full Erlang
@@ -715,7 +724,7 @@ Pull the dictionary together with one bounded stack. First in Erlang:
 
 new() -> [].
 
-push(Item, Stack) -> [Item | Stack].
+push(Stack, Item) -> [Item | Stack].
 
 pop([]) -> {error, empty};
 pop([Top | Rest]) -> {ok, Top, Rest}.
@@ -727,7 +736,7 @@ Same program in Elixir — notice every line pairing with its neighbor:
 defmodule Stack do
   def new, do: []
 
-  def push(item, stack), do: [item | stack]
+  def push(stack, item), do: [item | stack]
 
   def pop([]), do: {:error, :empty}
   def pop([top | rest]), do: {:ok, top, rest}
@@ -745,10 +754,11 @@ iex> Stack.pop([])
 {:error, :empty}
 ```
 
-No pipes in that construction, deliberately: `push` takes its data second,
-so a chain like `Stack.new() |> Stack.push(1)` would feed the empty list
-into the *item* slot. The first-argument convention behind `|>` (§2.5) is
-an Enum-family design choice, not a language rule.
+Note the deliberate argument order: `push` takes its data *first*, so the
+pipe works naturally — `Stack.new() |> Stack.push(1) |> Stack.push(2)` builds
+the same `[2, 1]`. That first-argument convention behind `|>` (§2.5) is an
+Enum-family design choice, not a language rule — but adopting it makes your
+own APIs pipe-able for free.
 
 Hold onto this pairing habit: read Elixir, mentally render the Erlang,
 spot-check against the compiler. Within a week the middle step goes silent
@@ -783,8 +793,9 @@ and you are simply reading code.
 1. `defmodule State do @enforce_keys [:pid] defstruct [:pid, count: 0] end`;
    accessor: `def get_count(%State{count: c}), do: c`.
 2. `1..10 |> Enum.filter(&(&1 > 5)) |> Enum.map(&(&1 * 2)) |> Enum.sum()`
-3. `"abc"` is a UTF-8 binary (`<<97, 98, 99>>`); `'abc'` is a charlist
-   (`[97, 98, 99]`) — what Erlang calls a string.
+3. `"abc"` is a UTF-8 binary (`<<97, 98, 99>>`); `~c"abc"` is a charlist
+   (`[97, 98, 99]`) — what Erlang calls a string. (Bare `'abc'` still works
+   but is soft-deprecated since 1.20; prefer the `~c` sigil.)
 4. `:lists.max(list)` — any Erlang module is callable as `:module.fun(args)`.
 5. `10 / 4` returns `2.5`; `/` always returns floats (raises on zero).
    Integer division: `div(10, 4)` → `2`.

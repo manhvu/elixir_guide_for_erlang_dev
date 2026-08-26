@@ -3,7 +3,7 @@
 LLM inference doesn't mean rewriting your application outside the BEAM. The
 winning architecture: **BEAM orchestrates; a specialized runtime computes.**
 
-## 21.1 The Division of Labor
+## 22.1 The Division of Labor
 
 ```mermaid
 flowchart TD
@@ -35,7 +35,7 @@ computation, token generation/sampling, KV cache management.
 > The BEAM doesn't need to do every computation itself. It orchestrates
 > specialized runtimes extremely well.
 
-## 21.2 The Adapter Pattern
+## 22.2 The Adapter Pattern
 
 One interface, swappable transports (Port to llama.cpp binary, NIF into its
 library, HTTP to Ollama/vLLM/TGI, or local Nx/Bumblebee):
@@ -132,7 +132,7 @@ end
 Forget a callback and the compiler warns — exactly as `-behaviour` does in
 Erlang. Same public API, open for extension without touching dispatch.
 
-## 21.3 Streaming Into LiveView
+## 22.3 Streaming Into LiveView
 
 Ollama streams NDJSON. With Req, `into: :self` turns the response body into a
 lazy `Stream` of raw chunks — a perfect fit:
@@ -208,7 +208,7 @@ defmodule LLM.Lines do
 end
 ```
 
-## 21.4 Production Patterns
+## 22.4 Production Patterns
 
 | Pattern | Use Case |
 |---------|----------|
@@ -301,7 +301,7 @@ Pair with Ch 20 §20.7's MiniLM embeddings when routing needs semantic
 similarity rather than fixed labels — same serving pattern, vector outputs,
 brute-force ranking until pgvector earns its keep.
 
-## 21.5 A Complete RAG Pipeline
+## 22.5 A Complete RAG Pipeline
 
 Every step runs on the boundary discipline from Ch 18:
 
@@ -351,7 +351,7 @@ every ranking it appears in (`k ≈ 60`). A dozen-line `Enum.flat_map/2` +
 across retrievers where raw similarity scores are not, so consensus wins
 with zero score-calibration step.
 
-## 21.6 The Agent Landscape
+## 22.6 The Agent Landscape
 
 The BEAM's primitives map onto agent requirements almost embarrassingly well:
 
@@ -365,32 +365,40 @@ The BEAM's primitives map onto agent requirements almost embarrassingly well:
 
 ### Jido — OTP-native autonomous agents
 
-Agents are GenServers with declarative skills/signals:
+Agents are immutable state structs with a schema, running (when needed)
+inside supervised `AgentServer` processes — the same machinery Ch 14
+walked through:
 
 ```elixir
 defmodule MyApp.Agents.Researcher do
   use Jido.Agent,
-    skills: [MyApp.Skills.WebSearch, MyApp.Skills.Summarize],
-    sensors: [MyApp.Sensors.NewTask]
+    name: "researcher",
+    schema: [
+      topic: [type: :string, required: true],
+      findings: [type: {:list, :string}, default: []]
+    ],
+    signal_routes: [
+      {"research", MyApp.Actions.Research}
+    ]
 end
 
 children = [
-  {Jido.Supervisor, agents: [MyApp.Agents.Researcher], pool_size: 10}
+  MyApp.Jido   # the `use Jido, otp_app:` runtime — start_agent children live here
 ]
+
+{:ok, pid} = MyApp.Jido.start_agent(MyApp.Agents.Researcher, id: "r-1")
+{:ok, agent} =
+  Jido.AgentServer.call(pid,
+    Jido.Signal.new!("research", %{topic: "BEAM agents"}, source: "/dashboard"))
 ```
 
 ### LangChain Elixir — chains, tools, memory
 
-```elixir
-{:ok, chain} =
-  LangChain.Chains.LLMChain.new!(
-    llm: ChatOpenAI.new!(model: "gpt-4o"),
-    prompt: PromptTemplate.new!("Research: {topic}"),
-    memory: ConversationBufferMemory.new!()
-  )
-
-{:ok, result} = chain.run(%{topic: "Elixir agent frameworks"})
-```
+LangChain for Elixir wires chat models, tool execution, and conversation
+state into a `LLMChain` value you drive step by step (`LangChain.Chains.LLMChain.new!/1`
+plus `add_message/2` and `run/2`). Reach for it when you want a ready-made
+chain/tool loop; reach for §22.7's hand-rolled version when you want zero
+framework.
 
 ### Instructor — structured output via Ecto schemas
 
@@ -421,7 +429,7 @@ end
 - **LlmComposer** — declare workflows as data (steps, parallel branches,
   loops), compile to executable graphs.
 
-## 21.7 Minimal Multi-Agent Demo (Pure OTP)
+## 22.7 Minimal Multi-Agent Demo (Pure OTP)
 
 You can build real multi-agent systems with nothing but GenServers:
 

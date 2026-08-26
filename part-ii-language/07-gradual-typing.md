@@ -2,10 +2,11 @@
 
 Erlang gave you Dialyzer's success typings. Elixir is now building something
 more ambitious: a **set-theoretic, gradual type system** built into the
-compiler — inference first, annotations optional. Requires Elixir **1.19+**
-(gradual typing ships in the 1.20 line; verified against **1.20.3**). The
-official "Typespecs reference" page documents the annotation syntax; this
-chapter focuses on the workflow.
+compiler — inference first, annotations optional. Gradual typing has landed
+incrementally since Elixir 1.17 and matured through the 1.19/1.20 lines;
+this chapter was verified against **1.20.3**. The official "Typespecs
+reference" page documents the annotation syntax; this chapter focuses on
+the workflow.
 
 ## 7.1 Set-Theoretic Types in One Minute
 
@@ -48,8 +49,8 @@ The codebase splits into zones that coexist:
 
 ```mermaid
 flowchart TD
-    EXIST["Existing Elixir code<br/>(untyped, unchanged)"] --> DYN["dynamic() zone\lchecker treats values as unknown\l"]
-    EXIST --> PREC["more precisely described code\linferred types · optional @specs"]
+    EXIST["Existing Elixir code<br/>(untyped, unchanged)"] --> DYN["dynamic() zone<br/>checker treats values as unknown"]
+    EXIST --> PREC["more precisely described code<br/>inferred types · optional @specs"]
     DYN --> SAME["same ecosystem · same compile step<br/>no separate analysis pass"]
     PREC --> SAME
 ```
@@ -97,22 +98,35 @@ defmodule GradualExample.Example1 do
 end
 ```
 
-`mix compile` output (excerpt):
+`mix compile` output (excerpt, Elixir 1.20.3):
 
 ```text
 warning: incompatible types given to percentage_or_error/1:
+
     percentage_or_error(string)
+
 given types:
-    binary()
+
+    -binary()-
+
 but expected one of:
+
     integer()
+
 where "string" was given the types:
+
     # type: binary()
-    # from: lib/example1.ex:20:13
+    # from: lib/example1.ex:17:13
     string
+
+    # type: binary()
+    # from: lib/example1.ex:17:26
+    is_binary(string)
+
 type warning found at:
     │
- 21 │     percentage_or_error(string)
+ 18 │     percentage_or_error(string)
+    │     ~
 ```
 
 Note what happened: **no annotations anywhere**, yet the checker knew
@@ -134,15 +148,25 @@ end
 
 ```text
 warning: incompatible types given to sum/2:
+
     sum(:a, :b)
+
 given types:
-    :a, :b
+
+    :a, -:b-
+
 but expected one of:
+
     :a, :a
+
+type warning found at:
+    │
+  7 │   def run, do: sum(:a, :b)
+    │                ~
 ```
 
-Each atom literal is its own singleton type, so clause coverage is tracked
-precisely.
+(The `-dashes-` mark the offending type in the terminal output.) Each atom
+literal is its own singleton type, so clause coverage is tracked precisely.
 
 **Example 3 — case exhaustiveness through inferred return sets:**
 
@@ -163,6 +187,22 @@ defmodule GradualExample.Example3 do
     end
   end
 end
+```
+
+Compiling this reports the dead clause with the inferred union:
+
+```text
+warning: the following clause will never match:
+
+    :zero ->
+
+because it attempts to match on the result of:
+
+    num_to_descr(num)
+
+which has type:
+
+    dynamic(:many or :one or :two)
 ```
 
 ### Reading a Diagnostic Like a Provenance Trail
@@ -201,12 +241,23 @@ defmodule Shapes do
 end
 ```
 
-A verified warning appears only when *every* path into a call fails. A
-caller passing `{:circle, 1}` lets the checker know `describe/1` returns
-`{:round, 1}` exactly — singletons propagate — so a downstream
-`String.length/1` on that result is provably fatal: reported. A caller
-passing an untyped variable contributes `dynamic()`: silent, because
-failure cannot be proven.
+A verified warning appears only when *every* path into a call fails. Where
+the value's type is fully known *locally*, singletons propagate and the
+checker reports provably fatal calls:
+
+```elixir
+def down do
+  y = 5
+  String.length(y)   # ← reported: integer() into binary()-only call
+end
+```
+
+But inference across function boundaries keeps `dynamic()` in the mix
+whenever any clause admits unknown input — `describe/1` above accepts a
+dynamic `other`, so its inferred contract lets `r` stay partly dynamic and
+a downstream `String.length/1` stays **silent**. That is the gradual
+contract working as designed: report only what is provably fatal, absorb
+everything else as `dynamic()`.
 
 ## 7.4 Dialyzer Comparison for Erlang Developers
 
@@ -259,7 +310,7 @@ defmodule Percentage do
   @type result :: {:ok, number()} | {:error, String.t()}
 
   # Guards refine parameter types — the checker reads them:
-  @spec of(integer()) :: float() | no_return()
+  @spec of(non_neg_integer()) :: float()
   def of(value) when is_integer(value) and value >= 0 do
     value / 100          # ← always a float; `/` returns floats (Ch 02)
   end

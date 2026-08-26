@@ -17,8 +17,7 @@ of that. Look at what you already carry:
 
 - **Processes & message passing** — lightweight isolated processes, mailboxes,
   `receive` loops. Elixir calls `spawn` `spawn`, sends with `send/2`, and its
-  mailboxes behave identically because they *are* identical.
-- **Supervision & GenServer** — restart strategies (`:one_for_one`,
+  mailboxes behave identically because they *are* identical.- **Supervision & GenServer** — restart strategies (`:one_for_one`,
   `:rest_for_one`, `:one_for_all`), child specs, fault recovery trees.
   Elixir's `Supervisor`/`GenServer` are thin wrappers over the same
   `supervisor`/`gen_server` modules.
@@ -58,12 +57,12 @@ like `gen_server:handle_call/3`. The differences are surface, not substance.
 Does Elixir change scheduling? No — and it is worth recalling *why* nothing
 needs changing. The BEAM counts **reductions**: a function call costs about
 one, BIFs charge their own rates, and each runnable process receives a fixed
-budget (roughly 2000 since OTP 21) before the scheduler forcibly switches to
+budget (roughly 4000 reductions) before the scheduler forcibly switches to
 the next process:
 
 ```text
 scheduler loop (per core):
-  pick runnable process → run until budget spent (~2000 reductions)
+  pick runnable process → run until budget spent (~4000 reductions)
   → save state → pick next process → repeat forever
 ```
 
@@ -76,7 +75,7 @@ iex> {:reductions, r0} = Process.info(self(), :reductions)
 iex> Enum.each(1..1_000_000, &(&1 * 2))
 :ok
 iex> {:reductions, r1} = Process.info(self(), :reductions)
-{:reductions, 5391077}    # cumulative count; preempted ~2000 at a time throughout
+{:reductions, 5391077}    # cumulative count; preempted in ~4000-reduction slices
 ```
 
 The one caveat survives unchanged: NIFs burn no reductions while running, so
@@ -120,10 +119,10 @@ library material — `if`, `|>`, `ExUnit.test`, and Ecto's query syntax are
 all ordinary functions-and-macros you could have written yourself:
 
 ```elixir
-# What looks like built-in syntax…            # …is a macro over the same AST
-if user.verified?, do: :allow, else: :deny     quote do: case ...
-test "splits a pair" do ... end                ExUnit.Case.test/3
-from(u in User, where: u.age > 18)             Ecto.Query.from/2
+# What looks like built-in syntax…               # …is a macro over the same AST
+if user.verified?, do: :allow, else: :deny        # Kernel.if/2 — an ordinary macro
+test("splits a pair", fn -> ... end)              # ExUnit.Case.test/3
+from(u in User, where: u.age > 18)                # Ecto.Query.from/2
 ```
 
 The practical mindset change: when *you* see repeated boilerplate, the
@@ -161,7 +160,7 @@ Erlang conventions are heterogeneous — some APIs return tuples, some throw,
 some exit. Elixir standardizes: **expected failures are values**
 (`{:error, reason}`), exceptions are reserved for bugs and boundary
 violations, and process death remains the escalation path — let-it-crash
-unchanged. This gives you uniform composition (§2.4's `with` chains five
+unchanged. This gives you uniform composition (§2.4's `with` chains three
 fallible steps without a single `try`), and it explains the `!` convention
 above: bang variants convert the error *value* into the exception your
 supervisor eventually sees.
@@ -388,7 +387,7 @@ Erlang doesn't have: **truthiness**.
 flowchart TD
     V["a value"] --> Q{"is it false or nil?"}
     Q -->|"yes"| FALSY["falsy<br/>only these two exist"]
-    Q -->|"no"| TRUTHY["truthy<br/>including 0, "", [], :ok"]
+    Q -->|"no"| TRUTHY["truthy<br/>including 0, #quot;#quot;, [], :ok"]
     TRUTHY --> REL["relaxed ops: && · || · !<br/>pass through fine"]
     FALSY --> REL2["relaxed ops take the other branch"]
     STRICTOPS["strict ops: and · or · not"] -.->|"raise BadBooleanError<br/>on non-booleans"| X["error"]
@@ -407,8 +406,11 @@ has exactly two members.
 The operators split along this line:
 
 ```elixir
-iex> true and 0        # strict operators demand real booleans
+iex> 0 and true        # strict operators demand a real boolean ON THE LEFT
 ** (BadBooleanError) expected a boolean on left-side of "and", got: 0
+
+iex> true and 0        # left side IS a boolean → right side returned as-is
+0                      # (no check on the right — same as Erlang's andalso)
 
 iex> 0 && :fallback    # relaxed operator uses truthiness; 0 is truthy
 :fallback
@@ -416,9 +418,11 @@ iex> 0 && :fallback    # relaxed operator uses truthiness; 0 is truthy
 
 Practical guidance:
 
-- Strict boolean operators `and/or/not` require real booleans (raise
-  `BadBooleanError` otherwise) — semantically closest to Erlang's
-  `andalso/orelse`. Use them when both sides should *be* booleans.
+- Strict boolean operators `and/or/not` require the **left operand** to be a
+  real boolean (raise `BadBooleanError` otherwise); when the left side is
+  `true`/`false` they return the right operand untouched — semantically
+  identical to Erlang's `andalso/orelse`. Use them when both sides should
+  *be* booleans.
 - Relaxed operators `&&/||/!` work on any value via truthiness. Idiomatic
   Elixir uses them constantly for defaults and guards: `get_env("X") || "default"`.
 - Pattern matching remains the primary control flow — truthiness is a

@@ -13,7 +13,7 @@ flowchart LR
     SPEC["Axon model spec<br/>(composable data)"] --> BUILD["Axon.build"]
     BUILD --> INIT["init_fn<br/>shape → params"]
     BUILD --> PRED["predict_fn<br/>params + input → output"]
-    INIT --> LOOP["Axon.Loop.trainer<br/>grad → optimizer step\lper batch · per epoch\l"]
+    INIT --> LOOP["Axon.Loop.trainer<br/>grad → optimizer step<br/>per batch · per epoch"]
     PRED --> LOOP
     LOOP --> STATE["trained_state<br/>params + optimizer_state"]
     STATE -->|"resume anytime"| LOOP
@@ -24,7 +24,7 @@ If you've written `gen_server` state loops, this shape is familiar: pure
 functions threaded through an explicit state value — no hidden training
 session object, no side effects between steps.
 
-## 18.1 MNIST End-to-End (The Canonical Walkthrough)
+## 19.1 MNIST End-to-End (The Canonical Walkthrough)
 
 ### Step 1 — Data
 
@@ -193,7 +193,7 @@ test_image
 
 Models always expect batched input — slice keeps the `{1, ...}` dimension.
 
-## 18.2 Custom Training Loop With `defn + grad`
+## 19.2 Custom Training Loop With `defn + grad`
 
 When you need non-standard losses or full control over the update:
 
@@ -221,13 +221,17 @@ w = Nx.broadcast(0.0, {3})
 b = Nx.tensor(0.0)
 lr = Nx.tensor(0.01)
 
-for _epoch <- 1..100 do
-  {w, b} = CustomTrainer.train_step(x, y, w, b, lr)
-end
+# thread the parameters through the loop — a `for` body rebinds only
+# within its own iteration, so plain `for` would train ONE step 100 times:
+{w, b} =
+  Enum.reduce(1..100, {w, b}, fn _, {w, b} ->
+    CustomTrainer.train_step(x, y, w, b, lr)
+  end)
 ```
 
 Three details repay attention. The update is **pure**: parameters in, new
-parameters out — the `for` rebinds, nothing mutates. The learning rate is a
+parameters out — the `reduce` threads them explicitly, nothing mutates. The
+learning rate is a
 **tensor**, not a float, so it joins the compiled graph instead of forcing
 a host round-trip per step. And the whole step compiles as **one kernel
 chain**: gradient, scale, and subtract fuse under EXLA exactly as written.
@@ -237,7 +241,7 @@ When to use which:
 - `Axon.Loop` → standard supervised learning (batching, metrics, callbacks)
 - `defn + grad` → custom losses, gradient surgery, RL, research experiments
 
-## 18.3 CNNs for Spatial Data
+## 19.3 CNNs for Spatial Data
 
 ```elixir
 cnn_model =
@@ -280,7 +284,7 @@ Convolutions hard-code local receptive fields with few weights
 (3×3×channels) and pool for shift tolerance — one function applied across
 positions, the same reuse-over-copy instinct as good Erlang.
 
-## 18.4 Transfer Learning With Bumblebee Weights
+## 19.4 Transfer Learning With Bumblebee Weights
 
 ```elixir
 num_classes = 2
@@ -332,7 +336,7 @@ Head-only training solves most adaptation tasks; escalate to phase two only
 when validation accuracy plateaus below target. Every epoch spent relearning
 general features is an epoch wasted.
 
-## 18.5 Watching Training: Metrics History
+## 19.5 Watching Training: Metrics History
 
 ```elixir
 alias VegaLite, as: Vl
@@ -438,7 +442,7 @@ Keep the best-seen `ModelState` (not merely its loss) and restore it after
 the run — late epochs often regress past the optimum. For a hard stop,
 return `{:halt, state}` from the callback once patience runs out.
 
-## 18.6 Custom Layers
+## 19.6 Custom Layers
 
 ```elixir
 gelu_plus_act = fn x, _key -> Axon.Activations.gelu(x) end
@@ -461,7 +465,7 @@ Rules: layer functions receive inputs plus a trailing random `key`;
 `:he_normal`, `:zeros`, ...). Use for novel activations, attention variants,
 or wrapping raw Nx ops.
 
-## 18.7 Saving and Loading Trained Models
+## 19.7 Saving and Loading Trained Models
 
 An `Axon.ModelState` is tensors plus the model spec, so persistence reduces
 to serialization. The BEAM-native shortcut:

@@ -101,9 +101,9 @@ The raw Erlang baseline shows what you stop maintaining. With
 
 ```erlang
 %% you track peers, pings, and broadcasts by hand:
-websocket_handle({text, Msg}, Req, State) ->
+websocket_handle({text, Msg}, State) ->
     ring_broadcast(peers(), Msg),          % your own registry walk
-    {ok, Req, State}.
+    {ok, State}.
 ```
 
 Phoenix hands you the registry (`PubSub.subscribe/2`), the heartbeat, the
@@ -132,7 +132,7 @@ messages; workers and other nodes are just more processes.
 ```mermaid
 flowchart TD
     BR["Browser"] <-->|"WebSocket (persistent)"| LVP["LiveView process<br/>assigns · timers · subscriptions · handle_event"]
-    LVP -->|"BEAM messages"| PS["PubSub\lother nodes\l"]
+    LVP -->|"BEAM messages"| PS["PubSub<br/>other nodes"]
     LVP -->|"BEAM messages"| WK["Workers<br/>background jobs"]
 ```
 
@@ -277,12 +277,16 @@ end
 
 ```html
 <tbody id="logs" phx-update="stream">
-  <tr :for={log <- @streams.logs}>
+  <tr :for={{id, log} <- @streams.logs} id={id}>
     <td><%= log.level %></td>
     <td><%= log.message %></td>
   </tr>
 </tbody>
 ```
+
+(Stream items render as `{id, item}` pairs and each DOM node **must** carry
+the matching `id` attribute — LiveView raises on a stream container whose
+children lack ids.)
 
 Properties worth internalizing:
 
@@ -324,17 +328,20 @@ instrumentation convention you know from OTP libraries that wrap `logger`:
 | Event | What it measures |
 |-------|------------------|
 | `[:phoenix, :endpoint, :stop]` | full request duration |
-| `[:phoenix, :live_view, :mount]` | time to first render per tab |
-| `[:phoenix, :live_view, :handle_event]` | event handling latency |
+| `[:phoenix, :live_view, :mount, :stop]` | time to first render per tab |
+| `[:phoenix, :live_view, :handle_event, :stop]` | event handling latency |
+
+(LiveView events are span-style: each has `:start` and `:stop` variants —
+attach to the `:stop` event to read its `duration` measurement.)
 
 Attaching a handler is plain function registration:
 
 ```elixir
 :telemetry.attach(
   "lv-event-log",
-  [:phoenix, :live_view, :handle_event],
+  [:phoenix, :live_view, :handle_event, :stop],
   fn _event, measurements, metadata, _config ->
-    Logger.debug("#{metadata.event} handled: #{inspect(measurements)}")
+    Logger.debug("#{metadata.event} handled in #{measurements.duration}:")
   end,
   %{}
 )

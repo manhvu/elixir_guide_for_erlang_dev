@@ -4,7 +4,7 @@ The value of the Elixir ecosystem is not any single library. It is the
 architecture created by composing them — a pattern an Erlang developer
 already knows by heart.
 
-## 22.1 The Three-Layer Picture
+## 23.1 The Three-Layer Picture
 
 ```mermaid
 flowchart TD
@@ -36,7 +36,7 @@ It applies across every domain:
 
 ### The Chain, Concretely
 
-The five-layer chain of §23.2 resolves to named building blocks. Read the
+The five-layer chain below resolves to named building blocks. Read the
 table bottom-up: incidents start at the bottom, and the architecture
 question is always "what does the layer above do when this one dies?"
 
@@ -48,7 +48,7 @@ question is always "what does the layer above do when this one dies?"
 | Process | GenServer, LiveView, Nx.Serving | crash contained; restarted |
 | Supervisor | `Supervisor`, restart intensity | last resort — escalates upward |
 
-## 22.2 You Already Know This Pattern
+## 23.2 You Already Know This Pattern
 
 This is exactly how `gen_server` calls into a Port or NIF — generalized:
 
@@ -64,7 +64,7 @@ The BEAM doesn't need to become the GPU runtime, database engine, or device
 firmware. It is the **reliable coordinator**. That's why the same runtime now
 spans cloud → edge → devices → accelerators.
 
-## 22.3 From Infrastructure to Product
+## 23.3 From Infrastructure to Product
 
 Erlang historically owned infrastructure-heavy systems. The ecosystem lets
 the same foundation move closer to the product:
@@ -86,7 +86,7 @@ Distributed systems → messaging + concurrency → real-time backend
 | Edge inference | smart cameras | local Nx, privacy, offline |
 | AI-enabled apps | RAG, agents, copilots | orchestration + native inference |
 
-## 22.4 Why Now?
+## 23.4 Why Now?
 
 - **Phoenix/LiveView** made BEAM ideas product-facing for the web.
 - **Nx/Axon/Bumblebee** opened ML without leaving the runtime.
@@ -113,12 +113,12 @@ high-leverage systems engineering.
 ## Explore More
 
 - [The Beam Book](https://beam-wiki.github.io/wiki/) — distribution,
-  scheduling, and memory internals behind every claim in §23.1–23.2
+  scheduling, and memory internals behind every claim in §23.1–23.3
 - *Designing for Scalability with Erlang/OTP* (Hésson & Vinoski) — the
   architecture patterns Elixir inherits wholesale
 - [Phoenix deployment guides](https://hexdocs.pm/phoenix/deployment.html) —
   where the "BEAM orchestrates" pattern meets real infrastructure
-- Exercise idea: draw your current system as §23.2's five-layer chain — mark
+- Exercise idea: draw your current system as §23.1's five-layer chain — mark
   each layer's failure blast radius, and note which boundaries already let it
   crash safely
 

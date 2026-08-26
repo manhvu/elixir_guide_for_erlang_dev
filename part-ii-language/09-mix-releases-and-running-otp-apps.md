@@ -241,10 +241,12 @@ rather than surfacing mid-request.
 Register additional providers for richer sources:
 
 ```elixir
-# mix.exs
-releases: [
-  hello: [
-    config_providers: [{MyApp.EnvFileProvider, "/etc/hello/env"}]
+# mix.exs — the releases key inside def project
+[
+  releases: [
+    hello: [
+      config_providers: [{MyApp.EnvFileProvider, "/etc/hello/env"}]
+    ]
   ]
 ]
 ```
@@ -352,7 +354,7 @@ By default `mix release` assembles this tree. Add the packaging step once in
 `mix.exs` to also emit a deployable tarball:
 
 ```elixir
-releases: [hello: [steps: [:assemble, :tar]]]
+[releases: [hello: [steps: [:assemble, :tar]]]]
 # → _build/prod/hello-0.1.0.tar.gz
 ```
 
@@ -360,8 +362,8 @@ Customize the two `.eex` templates and they are re-rendered on every build:
 
 ```bash
 # rel/vm.args.eex — raw Erlang flags, exactly like a rebar3 vm.args
-+K true
-+S 2:2                          # schedulers:cpu:dirty
++P 1000000                       # max processes
++S 4:4                           # scheduler threads : schedulers online
 -heart
 
 # rel/env.sh.eex — sourced before the VM starts, set RELEASE_* here
@@ -398,8 +400,10 @@ the price of losing `abstract_code` reconstruction (Dialyzer against a
 stripped release, some tracing tools). Keep chunks selectively:
 
 ```elixir
-releases: [
-  hello: [strip_beams: [keep: ["Docs"]]]
+[
+  releases: [
+    hello: [strip_beams: [keep: ["Docs"]]]
+  ]
 ]
 ```
 
@@ -500,13 +504,16 @@ Start conservative; every line below is documented in `erl(1)`:
 +Q 100000                        # max ports
 
 ### Scheduler pressure — stop burning CPU on busy-wait while idle:
-+sbwt none                       # none | very_short | short | medium | long
++sbwt none                       # none | very_short | short | medium | long | very_long
 +sbwtdcpu none                   # dirty CPU schedulers, same scale
 +sbwtdio none                    # dirty IO schedulers
 
 ### Distribution over IPv6-only networks:
 -proto_dist inet6_tcp
 ```
+
+(Old-timers' `+K true` is gone from this list: kernel-poll is always on
+where available on modern OTP, and the flag is a no-op.)
 
 Flags also arrive through the environment, which beats rebuilding images
 for experiments: `ERL_FLAGS="+sbwt none" bin/hello console`. Prefer
@@ -589,11 +596,13 @@ only you know how your processes should migrate state.
 ### One-time release configuration
 
 ```elixir
-# mix.exs
-releases: [
-  hello: [
-    applications: [sasl: :permanent],   # release_handler lives in SASL
-    steps: [:assemble, :tar]            # emit deployable tarballs
+# mix.exs — the releases key inside def project
+[
+  releases: [
+    hello: [
+      applications: [sasl: :permanent],   # release_handler lives in SASL
+      steps: [:assemble, :tar]            # emit deployable tarballs
+    ]
   ]
 ]
 ```
@@ -630,7 +639,9 @@ cp _build/prod/hello-0.1.0.tar.gz /tmp/v1.tar.gz
     %% load_object_code/load/purge dance you would otherwise hand-write
     [ {load_module, 'Elixir.Hello.Counter', brutal_purge},
       {update, {'Elixir.Hello.Counter', {advanced, []}}, brutal_purge} ]}],
-  [{"0.1.0", []}]   %% downgrade: empty list = restart-based fallback
+  [{"0.1.0", []}]   %% downgrade: no special instructions — modules are
+                    %% loaded/purged in reverse; state migrations rarely
+                    %% reverse cleanly, so decide explicitly
 }.
 ```
 
@@ -684,7 +695,8 @@ erl -noshell -eval '
   systools:make_relup("hello", ["0.1.0"], [],
     [{path, ["hello/0.2.0/releases/0.2.0",
              "hello/0.1.0/releases/0.1.0",
-             "hello/0.2.0/lib/*"]}]),
+             "hello/0.2.0/lib/*/ebin",
+             "hello/0.1.0/lib/*/ebin"]}]),
   halt().'
 # → writes ./relup
 

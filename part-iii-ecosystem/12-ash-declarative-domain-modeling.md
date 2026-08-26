@@ -64,7 +64,7 @@ defmodule MyApp.Accounts.User do
 
   code_interface do                      # generates the public functions
     define :register, args: [:name, :email]
-    define :by_id, get?: true            # → MyApp.Accounts.User.by_id(id)
+    define :by_id, action: :read, get_by: [:id]   # → User.by_id(id), single record
   end
 end
 ```
@@ -75,7 +75,7 @@ Usage reads like calling a context function — because it generated one:
 MyApp.Accounts.User.register!("Alice", "alice@example.com")
 # → %MyApp.Accounts.User{id: "0b8f…", name: "Alice", email: "alice@example.com"}
 
-{:ok, user} = MyApp.Accounts.User.by_id("0b8f…")
+user = MyApp.Accounts.User.by_id("0b8f…")   # the record, or nil when absent
 ```
 
 ```mermaid
@@ -161,9 +161,9 @@ create :sign_up do
   accept [:email]
   argument :display_name, :string, allow_nil?: false
 
-  validate matching(:display_name, ~r/^[A-Z]/)  # args validated too
   change set_attribute(:name, expr(arg(:display_name)))
-end
+  validate matching(:name, ~r/^[A-Z]/)   # args validated too — via the
+end                                      # attribute they populate
 ```
 
 Read-side shaping goes in `prepare` — a hook that runs before the data layer:
@@ -334,7 +334,6 @@ policies do
 
   policy action_type(:create) do
     forbid_unless actor_present()
-    authorize_if relating_to_actor(:author)
   end
 
   policy action_type([:update, :destroy]) do
@@ -446,7 +445,8 @@ are brand new:
 
 ```elixir
 defmodule MyApp.AccountsTest do
-  use ExUnit.Case, async: true
+  # ETS-backed tables are shared, named state — keep the suite sequential:
+  use ExUnit.Case, async: false
 
   setup do
     start_supervised!(MyApp.Accounts)   # boots domain + fresh ETS tables

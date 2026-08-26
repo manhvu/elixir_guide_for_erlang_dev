@@ -207,7 +207,8 @@ Three moves cover 95% of macro debugging:
 iex> ast = quote do: if List.first([1]), do: :yes
 iex> ast |> Macro.expand_once(__ENV__) |> Macro.to_string() |> IO.puts()
 case(List.first([1])) do
-  x when x in [false, nil] -> nil
+  x when :erlang.orelse(:erlang."=:="(x, false), :erlang."=:="(x, nil)) ->
+    nil
   _ -> :yes
 end
 
@@ -456,15 +457,22 @@ Rules of thumb:
 
 ```elixir
 iex> Macro.expand_once(quote(do: if(true, do: 1)), __ENV__)
-{:case, [do: [...]],
+{:case, [optimize_boolean: true, type_check: {:case, :if}],
  [
    true,
-   [do: 1, else: nil]
- ]}
+   [
+     do: [
+       # clause 1: {:->, _, [[{:when, _, [x, :erlang.orelse(
+       #              :erlang."=:="(x, false), :erlang."=:="(x, nil))]}], nil]}
+       # clause 2: {:->, _, [[{:_, _, Kernel}], 1]}
+     ]
+   ]
+ ]}   # shape shown abbreviated — print it with Macro.to_string/1 to read
 
 # dbg/1 is itself a great example of a small, useful macro:
 iex> quote do: dbg(x)
-{:dbg, [], [{:x, [], Elixir}]}   # dbg receives CODE, can print + re-inject it
+{:dbg, [context: Elixir, imports: [...]], [{:x, [], Elixir}]}
+     # dbg receives CODE, can print + re-inject it
 ```
 
 ### When Not to Write a Macro

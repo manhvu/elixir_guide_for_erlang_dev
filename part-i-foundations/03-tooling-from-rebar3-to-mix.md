@@ -11,7 +11,7 @@ running OTP apps.
 |------|--------|-----|
 | New project | `rebar3 new app name` | `mix new name` |
 | New OTP app w/ supervision | `rebar3 new app name` + boilerplate | `mix new name --sup` |
-| Fetch deps | `rebar3 get-deps` / auto | `mix deps.get` |
+| Fetch deps | (automatic on compile) | `mix deps.get` |
 | Compile | `rebar3 compile` | `mix compile` |
 | Run tests | `rebar3 eunit` / `ct` | `mix test` |
 | Shell | `rebar3 shell` | `iex -S mix` |
@@ -44,7 +44,7 @@ hello/
 ├── test/                   ← ExUnit tests (.exs)
 │   └── hello_test.exs
 ├── mix.exs                 ← like rebar.config + .app.src combined
-├── mix.lock                ← locked dep versions (commit this!)
+├── mix.lock                ← locked dep versions (created on first deps.get; commit it!)
 └── .formatter.exs          ← formatter config
 ```
 
@@ -330,7 +330,7 @@ Interop is zero-friction — every Erlang library is available immediately:
 ```elixir
 :lists.max([3, 1, 2])              #=> 3
 :ets.new(:cache, [:set, :named_table])
-:gen_server.start_link(MyMod, arg, [])
+:gen_server.start_link(:my_mod, arg, [])   # Erlang modules are lowercase atoms
 {:ok, pid} = :file.open("data.txt")
 ```
 

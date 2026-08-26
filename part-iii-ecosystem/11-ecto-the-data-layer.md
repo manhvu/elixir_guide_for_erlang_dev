@@ -17,9 +17,9 @@ persistence. Ecto splits them into three explicit pieces:
 ```mermaid
 flowchart LR
     subgraph ECTO["Ecto's explicit split"]
-        SC["Schema<br/>plain struct + fields\lknows nothing about the DB\l"]
-        CS["Changeset<br/>cast → validate → constrain\la value you can inspect\l"]
-        RP["Repo<br/>the ONLY door to the DB\levery call is explicit\l"]
+        SC["Schema<br/>plain struct + fields<br/>knows nothing about the DB"]
+        CS["Changeset<br/>cast → validate → constrain<br/>a value you can inspect"]
+        RP["Repo<br/>the ONLY door to the DB<br/>every call is explicit"]
     end
     SC --> CS --> RP
 ```
@@ -181,7 +181,7 @@ flowchart TD
     UC --> REPO["Repo.insert/1"]
     REPO --> DBCHK["…EXECUTED there:<br/>DB uniqueness check inside<br/>the same transaction"]
     DBCHK -->|"ok"| OK["{:ok, %User{}}"]
-    DBCHK -->|"violation"| ERR["{:error, %Changeset{errors: [email: {\"has already been taken\", ...}]}}"]
+    DBCHK -->|"violation"| ERR["{:error, %Changeset{errors: [email: {#quot;has already been taken#quot;, ...}]}}"]
     V2 -->|"invalid"| INVALID["{:error, %Changeset{}}<br/>never hits the DB"]
 ```
 
@@ -195,7 +195,8 @@ iex> cs.valid?
 false
 
 iex> Keyword.get(cs.errors, :age)
-{"must be greater than 0", [validation: :number]}
+{"must be greater than %{number}",
+ [validation: :number, kind: :greater_than, number: 0]}
 
 # cast silently DROPPED unlisted keys — the whitelist is the security boundary:
 iex> cs = User.changeset(%User{}, %{name: "Ada", admin: true})
@@ -296,6 +297,7 @@ base =
     select: {u.id, u.name}
 
 # compose incrementally — each step returns a NEW query value
+prefix = "ada"
 adults_named = from u in base, where: ilike(u.name, ^"%#{prefix}%")
 
 MyApp.Repo.all(adults_named)
@@ -319,7 +321,7 @@ def search(opts) do
   User
   |> where([u], u.age >= ^(opts[:min_age] || 0))
   |> then(fn q -> if opts[:verified], do: where(q, [u], u.verified), else: q end)
-  |> limit(^opts[:limit] || 20)
+  |> limit(opts[:limit] || 20)
   |> MyApp.Repo.all()
 end
 ```
@@ -364,7 +366,9 @@ classic N+1 accident:
 
 ```elixir
 posts = Repo.all(Post)               # 1 query
-Enum.map(posts, & &1.author)         # author NOT loaded — would raise
+Enum.map(posts, & &1.author)         # author NOT loaded — each access returns
+                                     # %Ecto.Association.NotLoaded{} (a marker
+                                     # struct, not data — and not an error yet)
 
 # Explicit preload: 2 queries total, regardless of post count:
 posts = Repo.all(from p in Post, preload: :author)
@@ -466,9 +470,11 @@ mix ecto.migrations   # show applied/pending status
 ```
 
 Note the pairing: `unique_constraint(:email)` in the changeset works only
-because `unique_index(:users, [:email])` exists in a migration. Declaring the
-constraint without the index fails loudly at runtime instead of silently
-passing — another instance of Ecto's make-it-explicit philosophy.
+because `unique_index(:users, [:email])` exists in a migration. Declare the
+constraint without the index and nothing fails loudly — duplicates simply
+insert and your "uniqueness" silently protects nothing. The changeset
+declaration is a *translator* for a database error; no index means no error
+to translate.
 
 ### Upserts: on_conflict
 
@@ -639,7 +645,7 @@ sequenceDiagram
     Note over T,DB: test body — all inserts happen<br/>inside this transaction
     T->>POOL: stop_owner (on_exit)
     POOL->>DB: ROLLBACK
-    Note over DB: zero residue; other tests<br/>never saw this data
+    Note over DB: zero residue — other tests<br/>never saw this data
 ```
 
 Because isolation comes from transactions (not truncation), tests are fast
