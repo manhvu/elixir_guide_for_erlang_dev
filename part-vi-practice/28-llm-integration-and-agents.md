@@ -1,9 +1,9 @@
-# Chapter 22 — LLM Integration & Agents
+# Chapter 28 — LLM Integration & Agents
 
 LLM inference doesn't mean rewriting your application outside the BEAM. The
 winning architecture: **BEAM orchestrates; a specialized runtime computes.**
 
-## 22.1 The Division of Labor
+## 28.1 The Division of Labor
 
 ```mermaid
 flowchart TD
@@ -35,7 +35,7 @@ computation, token generation/sampling, KV cache management.
 > The BEAM doesn't need to do every computation itself. It orchestrates
 > specialized runtimes extremely well.
 
-## 22.2 The Adapter Pattern
+## 28.2 The Adapter Pattern
 
 One interface, swappable transports (Port to llama.cpp binary, NIF into its
 library, HTTP to Ollama/vLLM/TGI, or local Nx/Bumblebee):
@@ -132,7 +132,7 @@ end
 Forget a callback and the compiler warns — exactly as `-behaviour` does in
 Erlang. Same public API, open for extension without touching dispatch.
 
-## 22.3 Streaming Into LiveView
+## 28.3 Streaming Into LiveView
 
 Ollama streams NDJSON. With Req, `into: :self` turns the response body into a
 lazy `Stream` of raw chunks — a perfect fit:
@@ -208,7 +208,7 @@ defmodule LLM.Lines do
 end
 ```
 
-## 22.4 Production Patterns
+## 28.4 Production Patterns
 
 | Pattern | Use Case |
 |---------|----------|
@@ -293,7 +293,7 @@ label, ~400M params, no fine-tuning ever. Three integration rules:
    below it, fall through to the LLM or a human queue.
 2. **Labels are config** — add `"Flight status"` by appending one string;
    version the label list like any interface contract.
-3. **Compose with the agent loop (§22.7)** — classification is the decider's
+3. **Compose with the agent loop (§28.7)** — classification is the decider's
    first stage: known intents dispatch straight to tools; open-ended text
    escalates to full generation.
 
@@ -301,7 +301,7 @@ Pair with Ch 20 §20.7's MiniLM embeddings when routing needs semantic
 similarity rather than fixed labels — same serving pattern, vector outputs,
 brute-force ranking until pgvector earns its keep.
 
-## 22.5 A Complete RAG Pipeline
+## 28.5 A Complete RAG Pipeline
 
 Every step runs on the boundary discipline from Ch 18:
 
@@ -351,7 +351,7 @@ every ranking it appears in (`k ≈ 60`). A dozen-line `Enum.flat_map/2` +
 across retrievers where raw similarity scores are not, so consensus wins
 with zero score-calibration step.
 
-## 22.6 The Agent Landscape
+## 28.6 The Agent Landscape
 
 The BEAM's primitives map onto agent requirements almost embarrassingly well:
 
@@ -397,7 +397,7 @@ children = [
 LangChain for Elixir wires chat models, tool execution, and conversation
 state into a `LLMChain` value you drive step by step (`LangChain.Chains.LLMChain.new!/1`
 plus `add_message/2` and `run/2`). Reach for it when you want a ready-made
-chain/tool loop; reach for §22.7's hand-rolled version when you want zero
+chain/tool loop; reach for §28.7's hand-rolled version when you want zero
 framework.
 
 ### Instructor — structured output via Ecto schemas
@@ -429,7 +429,7 @@ end
 - **LlmComposer** — declare workflows as data (steps, parallel branches,
   loops), compile to executable graphs.
 
-## 22.7 Minimal Multi-Agent Demo (Pure OTP)
+## 28.7 Minimal Multi-Agent Demo (Pure OTP)
 
 You can build real multi-agent systems with nothing but GenServers:
 
@@ -531,14 +531,17 @@ restarts a wedged loop, and `:sys` traces every transition.
 - [Req docs](https://hexdocs.pm/req/Req.html) — streaming responses
   (`into: :self`), retries, and step instrumentation
 - [Instructor](https://hexdocs.pm/instructor/) — structured outputs via Ecto
-  schemas with automatic retry/validation (§22.6)
+  schemas with automatic retry/validation (§28.6)
 - [Jido](https://hexdocs.pm/jido/) — OTP-native agent framework; read its
-  supervision strategy against §22.7's hand-rolled version
+  supervision strategy against §28.7's hand-rolled version
 - [pgvector](https://github.com/pgvector/pgvector) — the Postgres side of the
   RAG pipeline; pair with Ch 11's Ecto knowledge
-- Exercise idea: extend §22.5's RAGPipeline with real pgvector retrieval —
+- Exercise idea: extend §28.5's RAGPipeline with real pgvector retrieval —
   embed documents at write time with an Oban worker, query-time top-k in
   Ecto, stream answers through a LiveView
+- Practice Lab: [Chapter 36 — Bumblebee Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) —
+  the retrieval/re-ranking half of this chapter's RAG pipeline, built on
+  an all-new support-desk example
 
 ## Checkpoint
 
@@ -555,4 +558,4 @@ restarts a wedged loop, and `:sys` traces every transition.
    Web: LiveView streaming to the user.
 </details>
 
-**Next:** [Chapter 23 — Architecture Philosophy](23-architecture-philosophy.md)
+**Next:** [Chapter 29 — Architecture Philosophy](29-architecture-philosophy.md)

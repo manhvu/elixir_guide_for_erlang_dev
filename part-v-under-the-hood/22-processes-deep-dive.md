@@ -1,10 +1,10 @@
-# Chapter 25 — Processes Deep Dive: The Raw Material
+# Chapter 22 — Processes Deep Dive: The Raw Material
 
 Everything you will ever build on the BEAM — Phoenix channels, Ecto pool
 workers, Nx serving batches, Oban jobs — is arrangements of one primitive:
 the **process**. You know this material from Erlang; this chapter re-grounds
 it in Elixir syntax and goes deeper than day-to-day code requires, because
-Chapters 26–27 (GenServer, supervisors) are disciplined shapes of what we
+Chapters 23–24 (GenServer, supervisors) are disciplined shapes of what we
 unpack here.
 
 > **From Erlang you know:** nothing here is semantically new. `spawn`,
@@ -13,7 +13,7 @@ unpack here.
 > `receive`) and tooling. Every construct in this chapter has a direct
 > `:erlang` equivalent.
 
-## 25.1 Spawn, Send, Receive — the Whole Vocabulary
+## 22.1 Spawn, Send, Receive — the Whole Vocabulary
 
 A process owns a heap, a stack, a mailbox, and a run queue entry. It runs one
 function to completion and then waits on its mailbox. Three verbs cover most
@@ -74,7 +74,7 @@ copied into the child's mailbox, `:pong` was copied back into yours.
 Isolation is not a convention — it is enforced by the copy semantics of
 every message.
 
-## 25.2 Mailbox Mechanics and Selective Receive
+## 22.2 Mailbox Mechanics and Selective Receive
 
 A mailbox is an unbounded FIFO queue plus a *scan pointer*. That pointer
 explains both the power and the classic cost of selective receive. When no
@@ -116,7 +116,7 @@ end
 
 - **One mailbox, one concern.** A process mixing traffic kinds (requests +
   broadcasts + system messages) either prioritizes poorly or scans heavily.
-  OTP behaviours own their mailbox discipline (Ch 26); dedicated processes
+  OTP behaviours own their mailbox discipline (Ch 23); dedicated processes
   per concern beat multiplexing into one busy mailbox.
 
 > **From Erlang you know:** `after 0` turns `receive` into a mailbox poll —
@@ -134,12 +134,12 @@ send(self(), :a_note)
 flush()   # iex helper — drains and prints each message
 ```
 
-## 25.3 Termination and Exit Reasons
+## 22.3 Termination and Exit Reasons
 
 A process terminates when its function returns (only possible for the
 top-level `spawn/1` fun), raises, calls `exit/1`, or receives a lethal exit
 signal. The *reason* attached to the termination is load-bearing: it decides
-how links behave (25.4) and how supervisors react (Ch 27).
+how links behave (25.4) and how supervisors react (Ch 24).
 
 | Exit reason | Meaning | Typical source |
 |-------------|---------|----------------|
@@ -173,7 +173,7 @@ flowchart TD
     D -.->|"exit signal fan-out<br/>to all linked processes"| L["link propagation<br/>rules in 25.4"]
 ```
 
-## 25.4 Links and Exit Signals
+## 22.4 Links and Exit Signals
 
 A **link** is a bidirectional propagation channel between two processes.
 When one endpoint terminates, every linked process receives an *exit signal*
@@ -250,9 +250,9 @@ end
   with `Process.demonitor(ref, [:flush])` to also purge a pending DOWN.
 
 This asymmetry is why clients monitor servers (`GenServer.call` does exactly
-this — Ch 26) while servers link to their children's supervisor (Ch 27).
+this — Ch 23) while servers link to their children's supervisor (Ch 24).
 
-## 25.5 Naming Processes
+## 22.5 Naming Processes
 
 Pids are ephemeral — restart the process and every cached pid is stale.
 Registration maps an atom (or tuple) to a live process:
@@ -275,9 +275,9 @@ Registry-backed names.
 
 > **From Erlang you know:** same rules as `register/2` — registration is
 > *not* ownership; a name can be re-registered by whoever gets there next,
-> which is exactly why named processes + supervision matter (Ch 27).
+> which is exactly why named processes + supervision matter (Ch 24).
 
-## 25.6 Schedulers, Reductions and GC — Why This All Works
+## 22.6 Schedulers, Reductions and GC — Why This All Works
 
 You know this from Erlang; here it is once, in the vocabulary this book uses
 later:
@@ -297,9 +297,9 @@ concurrency units directly** — one per connection, per request, per session.
 Elixir's ecosystem leans on that constantly (Phoenix spawns one per
 connection, LiveView one per view — Ch 10).
 
-## 25.7 Lab: A Hand-Rolled Stateful Server
+## 22.7 Lab: A Hand-Rolled Stateful Server
 
-Before GenServer formalizes this in Ch 26, write the raw loop once. This is
+Before GenServer formalizes this in Ch 23, write the raw loop once. This is
 the entire pattern — recursion carrying state inside a receive:
 
 ```elixir
@@ -363,7 +363,7 @@ pid = RawCounter.start_link(0)
 Every awkwardness you feel in this lab — hand-rolled reply tuples, no
 timeout on the receive, no handling of unexpected messages, no clean
 shutdown — is precisely the list of features `GenServer` adds. That mapping
-is Chapter 26.
+is Chapter 23.
 
 ## Explore More
 
@@ -408,6 +408,6 @@ is Chapter 26.
    through links and appears in crash reports.
 </details>
 
-**Next:** [Chapter 26 — GenServer Under the Microscope](26-genserver-deep-dive.md)
+**Next:** [Chapter 23 — GenServer Under the Microscope](23-genserver-deep-dive.md)
 
 

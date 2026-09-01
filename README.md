@@ -85,37 +85,61 @@ syntax and tooling layer differ.
 | [20](part-iv-ai/20-bumblebee-pretrained-models.md) | Bumblebee: Pre-trained Models | Hugging Face in Elixir, zero Python |
 | [21](part-iv-ai/21-production-inference-nx-serving.md) | Production Inference: Nx.Serving | Batched serving + the `mnist_phoenix` app |
 
-### Part V — Practice & Direction
+### Part V — Under the Hood: Deep Dives
 
 | Ch | Title | What You'll Learn |
 |----|-------|-------------------|
-| [22](part-v-practice/22-llm-integration-and-agents.md) | LLM Integration & Agents | Adapters, streaming, RAG, agent frameworks |
-| [23](part-v-practice/23-architecture-philosophy.md) | Architecture Philosophy | BEAM orchestrates; specialized runtimes compute |
-| [24](part-v-practice/24-migration-roadmap.md) | The Migration Roadmap | 8-week step-by-step plan with checklists |
+| [22](part-v-under-the-hood/22-processes-deep-dive.md) | Processes Deep Dive | Spawn, mailboxes, links, monitors, exit signals |
+| [23](part-v-under-the-hood/23-genserver-deep-dive.md) | GenServer Under the Microscope | The call protocol decoded, timeouts, `terminate`, debugging |
+| [24](part-v-under-the-hood/24-supervision-deep-dive.md) | Supervisors Deep Dive | Child specs, strategies, restart budgets, shutdown order |
+| [25](part-v-under-the-hood/25-pattern-matching-deep-dive.md) | Pattern Matching Deep Dive | How `=` executes, pins, maps/structs, binary segments |
+| [26](part-v-under-the-hood/26-otp-wisdom.md) | OTP Wisdom | Fail fast, isolation, matching as design, sagas/Reactor |
+| [27](part-v-under-the-hood/27-debugging-and-tracing.md) | Debugging & Tracing Techniques | `IO.inspect`/`dbg`, pry, breakpoints, IEx setup, Observer, `:sys.trace`/`:dbg`/recon, config debugging |
 
-### Part VI — Under the Hood: Deep Dives
+### Part VI — Practice & Direction
 
 | Ch | Title | What You'll Learn |
 |----|-------|-------------------|
-| [25](part-vi-under-the-hood/25-processes-deep-dive.md) | Processes Deep Dive | Spawn, mailboxes, links, monitors, exit signals |
-| [26](part-vi-under-the-hood/26-genserver-deep-dive.md) | GenServer Under the Microscope | The call protocol decoded, timeouts, `terminate`, debugging |
-| [27](part-vi-under-the-hood/27-supervision-deep-dive.md) | Supervisors Deep Dive | Child specs, strategies, restart budgets, shutdown order |
-| [28](part-vi-under-the-hood/28-pattern-matching-deep-dive.md) | Pattern Matching Deep Dive | How `=` executes, pins, maps/structs, binary segments |
-| [29](part-vi-under-the-hood/29-otp-wisdom.md) | OTP Wisdom | Fail fast, isolation, matching as design, sagas/Reactor |
+| [28](part-vi-practice/28-llm-integration-and-agents.md) | LLM Integration & Agents | Adapters, streaming, RAG, agent frameworks |
+| [29](part-vi-practice/29-architecture-philosophy.md) | Architecture Philosophy | BEAM orchestrates; specialized runtimes compute |
+| [30](part-vi-practice/30-migration-roadmap.md) | The Migration Roadmap | 8-week step-by-step plan with checklists |
+
+### Part VII — AI Practice Labs
+
+Runnable labs pairing chapters with Livebooks in the
+[`part-vii-ai-practice-labs/livebooks/`](part-vii-ai-practice-labs/livebooks/)
+collection — all-new examples, none reused from earlier chapters.
+
+| Ch | Lab | Livebook | Pairs With |
+|----|-----|----------|------------|
+| [31](part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd) | Nx Optimization: Tilting Solar Panels | `LAB1_nx_tilt_optimizer.livemd` | Ch 17, 18 |
+| [32](part-vii-ai-practice-labs/livebooks/LAB2_scholar_iris.livemd) | Classical ML with Scholar: The Iris Botanist | `LAB2_scholar_iris.livemd` | Ch 13, 17 |
+| [33](part-vii-ai-practice-labs/livebooks/LAB3_axon_spiral.livemd) | Axon: Untangling the Two Spirals | `LAB3_axon_spiral.livemd` | Ch 19 |
+| [34](part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd) | CNN on Fashion-MNIST: Wardrobe Vision | `LAB4_cnn_fashion_mnist.livemd` | Ch 19, 21 |
+| [35](part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) | Character-Level LSTM: A Tiny Text Generator | `LAB5_char_lstm.livemd` | Ch 19, 20 |
+| [36](part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) | Bumblebee Semantic Search: The Support Desk | `LAB6_bumblebee_semantic_search.livemd` | Ch 20, 21, 22 |
 
 ---
 
 ## How to Read This Book
 
 **Fast track** (you want productivity this week):
-Ch 01 → 02 → 03 → 04 → 09 → 10 → 24.
+Ch 01 → 02 → 03 → 04 → 09 → 10 → 30.
 
 **Deep dive** (you want the full ecosystem picture):
 Read straight through. Each chapter ends with a checkpoint.
 
 **Under the hood track** (you want to know exactly how it works):
-Part VI — Ch 25 → 26 → 27 → 28 → 29. Self-contained deep dives; drop in
-whenever a mechanism surprises you, or read as a unit after Ch 14.
+Part V — Ch 22 → 23 → 24 → 25 → 26, plus Ch 27 for debugging and tracing.
+Self-contained deep dives; drop in whenever a mechanism surprises you, or
+read as a unit after Ch 14.
+
+**Practice lab track** (learn AI by running it):
+Part VII — Ch 31 → 36. Each chapter pairs a runnable Livebook in
+[`part-vii-ai-practice-labs/livebooks/`](part-vii-ai-practice-labs/livebooks/):
+open the `.livemd`, run the cells top to bottom, then do the exercises.
+Labs are self-contained; start with Ch 31 for Nx fundamentals or jump to
+Ch 36 for the inference-first pattern.
 
 **Hands-on track** (learn by running things):
 Type and run every chapter's **Step-by-step** blocks as you read.
@@ -156,5 +180,6 @@ livebook server   # then open http://localhost:8080
 
 ---
 
-*Built on the elixir_ecosystem_sharing collection of Livebooks
-and runnable examples. MIT licensed.*
+*Built on the elixir_ecosystem_sharing collection of Livebooks and
+runnable examples; the Part VII labs (`LAB1`–`LAB6`) are an all-new
+companion collection. MIT licensed.*

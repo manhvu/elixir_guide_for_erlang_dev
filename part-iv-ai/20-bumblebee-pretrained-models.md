@@ -437,6 +437,8 @@ Practice notes:
 - Exercise idea: build a tiny semantic search over your own notes using
   §20.7's embedding serving plus a brute-force dot-product ranking — then
   swap in pgvector once it works
+- Practice Labs: [Chapter 36 — Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) and [Chapter 35 — Character-Level LSTM](../part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) — new E5/cross-encoder/NER and generation
+  examples
 
 ## Checkpoint
 

@@ -1,4 +1,4 @@
-# Chapter 24 — The Migration Roadmap
+# Chapter 30 — The Migration Roadmap
 
 An 8-week, step-by-step plan from "I know Erlang" to "I ship in the Elixir
 ecosystem." Each phase has concrete actions, artifacts, and an exit checklist.
@@ -40,7 +40,7 @@ an Elixir binary compiled against a different OTP than the one on `$PATH`.
    `-define`, structs vs records.
 3. Practice pipes until nested calls feel wrong: rewrite three list pipelines
    with `|>` + `Enum`.
-4. Read Ch 28 (pattern matching deep dive) and redo this phase's drills with
+4. Read Ch 25 (pattern matching deep dive) and redo this phase's drills with
    its rules in mind — pins instead of Erlang's auto-compare, map subset
    matching, binary segments. Week 1 is where Erlang reflexes cost you most;
    the deep dive names each trap before it bites.
@@ -49,7 +49,7 @@ an Elixir binary compiled against a different OTP than the one on `$PATH`.
 
 - [ ] Translated module compiles under `mix compile`
 - [ ] Can pattern-match a struct in a function head
-- [ ] Can explain what `^` (pin) changes versus a plain variable match (Ch 28)
+- [ ] Can explain what `^` (pin) changes versus a plain variable match (Ch 25)
 - [ ] Know when `"abc"` is a binary vs `'abc'` a charlist
 
 ### The Translation Drill, Side by Side
@@ -77,7 +77,7 @@ real goal.
 
 **Goal:** Mix replaces rebar3 muscle memory (Ch 03).
 
-1. `mix new drill --sup`; add a GenServer child — after skimming Ch 26, so
+1. `mix new drill --sup`; add a GenServer child — after skimming Ch 23, so
    the catch-all `handle_info`, call timeouts, and `terminate` truth table
    are right from day one; write ExUnit tests.
 2. Add a Hex dep, call an Erlang module (`:lists`, `:ets`) from Elixir code.
@@ -85,7 +85,7 @@ real goal.
 4. Turn on the type checker: read every warning from `mix compile`
    (Ch 07 §7.3's `typing_demo` scratch project is the sandbox).
 5. Kill your own GenServer mid-request and watch the supervisor rebuild it
-   (Ch 25–27) — restart budgets, `:rest_for_one` ordering, and crash reports
+   (Ch 22–24) — restart budgets, `:rest_for_one` ordering, and crash reports
    read in dev cost nothing; in prod they cost incidents.
 
 **Exit checklist:**
@@ -94,7 +94,7 @@ real goal.
 - [ ] Release boots: `_build/prod/rel/drill/bin/drill start`
 - [ ] Fixed at least two gradual-typing warnings
 - [ ] Killed and restarted a supervised child on purpose, then explained the
-      crash report line by line (Ch 27)
+      crash report line by line (Ch 24)
 
 ### Read the Build Like a Profiler
 
@@ -178,7 +178,7 @@ Pick ONE lane and go deep:
 
 - **Edge**: `mix nerves.new blinky`, burn to a Pi; wire one Circuits peripheral
   (Ch 16). Stretch: AtomVM on an ESP32.
-- **Agents/RAG**: extend Ch 22's RAGPipeline with pgvector + Ollama adapter;
+- **Agents/RAG**: extend Ch 28's RAGPipeline with pgvector + Ollama adapter;
   stream answers through a LiveView.
 - **Data platform**: Broadway pipeline from a queue into Ecto + Explorer
   analytics in Livebook (Operate mode attached to it).
@@ -192,8 +192,8 @@ Each checkpoint is observable — collect the evidence, don't self-certify:
 
 | Week | Milestone | Measurable exit |
 |------|-----------|-----------------|
-| 1 | Syntax | translated module compiles clean; 3 pipelines on `\|>`; pin rule explained (Ch 28) |
-| 2 | Tooling | `mix test` green, release boots, zero type warnings; forced child restart explained (Ch 27) |
+| 1 | Syntax | translated module compiles clean; 3 pipelines on `\|>`; pin rule explained (Ch 25) |
+| 2 | Tooling | `mix test` green, release boots, zero type warnings; forced child restart explained (Ch 24) |
 | 3 | Idioms | Stream memory numbers recorded; behaviour + protocol merged |
 | 4 | Web | two-tab update < 100 ms locally; forced job retry observed |
 | 5–6 | Numerical | MNIST > 95%; serving p95 latency logged |
@@ -215,7 +215,7 @@ Each checkpoint is observable — collect the evidence, don't self-certify:
 
 | Pitfall | Fix |
 |---------|-----|
-| Expecting bound vars to compare in patterns (Erlang reflex) | Elixir rebinds; use `^var` to compare (Ch 28) |
+| Expecting bound vars to compare in patterns (Erlang reflex) | Elixir rebinds; use `^var` to compare (Ch 25) |
 | Treating `"str"` as charlist | Strings are binaries; charlists are `'str'` or `~c"str"` |
 | Expecting `10 / 4` to be integer division | `/` always returns floats; use `div/2`, `rem/2` (Ch 02) |
 | Using `=` where you mean exact equality | `==` is numeric-loose; `===` is the match-exact one (`1 === 1.0` is false) |
@@ -223,7 +223,7 @@ Each checkpoint is observable — collect the evidence, don't self-certify:
 | Writing macros early | Functions + behaviours cover 95%; macros are last resort |
 | Skipping `mix format` | It's canonical; enable in CI |
 | Reaching for Redis for queues/jobs | Postgres-backed Oban usually suffices |
-| Double-encoding JSON with Req | Pass maps to `json:`; don't pre-call `Jason.encode!` (Ch 22) |
+| Double-encoding JSON with Req | Pass maps to `json:`; don't pre-call `Jason.encode!` (Ch 28) |
 | Assuming `unless` is fine | Deprecated — prefer `if not` / explicit `case` |
 | Using EMLX for Bumblebee notebooks | EXLA required today (Ch 18) |
 | Expecting ORM-style implicitness | Ecto changesets are explicit by design |
@@ -288,7 +288,7 @@ Rule of thumb: never migrate data you cannot unmigrate, and ship dark
 - Ch 02 §2.6 — the Erlang↔Elixir keyword map, plus checkpoint drills per chapter
 - Ch 07 §7.3 — the gradual-typing sandbox recipe (`typing_demo`)
 - Ch 21 §21.3 — the production serving blueprint (`mnist_phoenix`, assembled)
-- Part VI (Ch 25–28) — deep dives to keep at hand when drills get real:
+- Part V (Ch 22–25) — deep dives to keep at hand when drills get real:
   processes & signals, GenServer's call protocol, supervisor strategies and
   restart budgets, pattern-matching execution rules
 

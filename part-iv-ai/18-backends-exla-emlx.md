@@ -266,6 +266,8 @@ kernel.
 - Exercise idea: run the §18.4 demo with `Nx.Defn.Evaluator`, then EXLA, and
   compare timings on `{32, 784}×{784, 256}` — then change batch size and
   watch the recompile happen in the logs
+- Practice Lab: [Chapter 31 — Nx Optimization](../part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd)
+  — BinaryBackend vs EXLA benchmarked with Benchee on new examples
 
 ## Checkpoint
 

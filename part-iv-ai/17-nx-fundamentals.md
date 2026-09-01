@@ -375,6 +375,9 @@ scripts where positions are obvious.
   custom transforms, hooks for mid-graph inspection
 - [Autodiff explainer in the Axon book](https://elixir-nx.org/data/books/axon_book.pdf) —
   reverse-mode differentiation with Nx examples (free PDF)
+- Practice Lab: [Chapter 31 — Nx Optimization](../part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd) —
+  gradient ascent, container gradients, and a backend benchmark on an
+  all-new solar-tracker example
 - Exercise idea: implement softmax twice — once with plain Elixir lists, once
   as `defn` — and benchmark on 1M elements to internalize why backends matter
 

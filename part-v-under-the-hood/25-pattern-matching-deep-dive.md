@@ -1,4 +1,4 @@
-# Chapter 28 — Pattern Matching Deep Dive: How `=` Really Works
+# Chapter 25 — Pattern Matching Deep Dive: How `=` Really Works
 
 Pattern matching is the reflex you will use more than any other feature in
 Elixir — this chapter expands my
@@ -40,7 +40,7 @@ total
 One expression, three bindings: `result`, `payload`, then `total`/`items`
 — because matching nests like the terms do.
 
-## 28.1 `=` Is Unification With Rebinding
+## 25.1 `=` Is Unification With Rebinding
 
 In Erlang, `=` performs single-assignment unification: once `X` is bound,
 `X = 5` *compares*. In Elixir, `=` matches the pattern against the term;
@@ -86,7 +86,7 @@ list2
 #=> [4, 5, 6]
 ```
 
-## 28.2 How a Match Executes
+## 25.2 How a Match Executes
 
 Conceptually the runtime walks the pattern and the term together, top-down:
 
@@ -122,9 +122,9 @@ Rules worth internalizing because they explain otherwise-surprising errors:
   an exhausted `case`, `FunctionClauseError` for function dispatch. This is
   the article's fail-fast point wired directly into let-it-crash: a bad
   shape kills the process early with full context instead of poisoning
-  downstream state (Ch 25–27 own the recovery).
+  downstream state (Ch 22–24 own the recovery).
 
-## 28.3 Where Patterns Live
+## 25.3 Where Patterns Live
 
 Every construct below accepts full patterns — literals, pins, guards,
 nesting:
@@ -208,7 +208,7 @@ match?({:ok, val}, {:ok, 1})
 #=> true        # but `val` does not exist out here - use case/= to extract
 ```
 
-## 28.4 Maps and Structs — Subset vs Kind Matching
+## 25.4 Maps and Structs — Subset vs Kind Matching
 
 Two asymmetries matter constantly:
 
@@ -240,7 +240,7 @@ pattern naming five keys costs five lookups against maps stored as sorted
 flat arrays (≤32 keys) or hash-tries (larger). Fine almost everywhere;
 relevant inside per-message loops.
 
-## 28.5 Binaries and Bitstrings — the Article's Core, Extended
+## 25.5 Binaries and Bitstrings — the Article's Core, Extended
 
 The article's progression is exactly right, and every example below is
 verified. Bytes first:
@@ -313,7 +313,7 @@ caveat that the view pins the whole original in memory until every view is
 gone; long-lived extractions of huge binaries should be copied explicitly
 (`:erlang.binary_copy/2`) or re-encoded.
 
-## 28.6 Under the BEAM Hood
+## 25.6 Under the BEAM Hood
 
 What the compiler actually builds from your patterns:
 
@@ -339,7 +339,7 @@ What the compiler actually builds from your patterns:
 > economics applies unchanged. Only the surface syntax differs, plus the
 > pin operator from 28.1.
 
-## 28.7 A Workflow, Not Just Syntax
+## 25.7 A Workflow, Not Just Syntax
 
 The article's closing thought deserves the last word before practice:
 pattern matching is friendly to your brain because it is *declarative* —

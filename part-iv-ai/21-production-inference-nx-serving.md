@@ -325,6 +325,8 @@ an API, production AI stops feeling special.
   `[:nx, :serving, :latency]` into a LiveDashboard chart
 - Exercise idea: add a probabilities endpoint to your blueprint app — return
   all ten logits after softmax instead of only the argmax digit
+- Practice Labs: [Chapter 34 — Fashion-MNIST CNN](../part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd) and [Chapter 36 — Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) — train-then-serve discipline
+  and multi-model serving on all-new examples
 
 ## Checkpoint
 
@@ -341,4 +343,4 @@ an API, production AI stops feeling special.
    supervision children (or ServingManager), call `batched_run(OtherName, ...)`.
 </details>
 
-**Next:** [Chapter 22 — LLM Integration & Agents](../part-v-practice/22-llm-integration-and-agents.md)
+**Next:** [Chapter 28 — LLM Integration & Agents](../part-vi-practice/28-llm-integration-and-agents.md)

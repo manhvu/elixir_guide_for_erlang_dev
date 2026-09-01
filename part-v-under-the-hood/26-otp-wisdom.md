@@ -1,8 +1,8 @@
-# Chapter 29 — OTP Wisdom: Four Ideas That Hold Everything Up
+# Chapter 26 — OTP Wisdom: Four Ideas That Hold Everything Up
 
-Part VI so far has been mechanics: processes and signals (Ch 25), the
-GenServer protocol (Ch 26), supervision trees (Ch 27), pattern matching's
-execution rules (Ch 28). This chapter steps back to the *wisdom* — the four
+Part V so far has been mechanics: processes and signals (Ch 22), the
+GenServer protocol (Ch 23), supervision trees (Ch 24), pattern matching's
+execution rules (Ch 25). This chapter steps back to the *wisdom* — the four
 ideas that make those mechanisms a coherent philosophy rather than a pile of
 features. Everything idiomatic in Elixir, from `{:ok, _}` tuples to Reactor
 sagas, is these ideas wearing different clothes.
@@ -14,12 +14,12 @@ sagas, is these ideas wearing different clothes.
    library (Reactor, Oban, Broadway — Ch 13–14).
 
 > **From Erlang you know:** none of this is new doctrine — it is the same
-> design principles Joe Armstrong articulated for Erlang. What Part VI adds
+> design principles Joe Armstrong articulated for Erlang. What Part V adds
 > is the *mechanical honesty*: every piece of advice below resolves to a
 > concrete mechanism you have already traced — copy semantics, exit reasons,
 > receive marks, restart budgets.
 
-## 29.1 Isolation — No Shared State Means No Shared Fate
+## 26.1 Isolation — No Shared State Means No Shared Fate
 
 Every value in a process is unreachable from another process except as a
 copy in a mailbox (25.1). That single fact cascades:
@@ -89,7 +89,7 @@ When a worker dies, the kernel does not care. When the kernel dies, the tree
 rebuilds everything beneath it. The wisdom: **design where crashes are
 allowed to happen**, then let them.
 
-## 29.2 Fail Fast — Crash Early, Restart Clean
+## 26.2 Fail Fast — Crash Early, Restart Clean
 
 Erlang-style systems do not primarily *handle* errors; they *classify* them
 and spend recovery effort only where it pays:
@@ -114,7 +114,7 @@ def handle_call(:pop, _from, [head | tail]), do: {:reply, head, tail}
 # Crashing here surfaces the real bug - who violated the protocol?
 ```
 
-This is only affordable because of 29.1 + Ch 27: crash damage stops at the
+This is only affordable because of 29.1 + Ch 24: crash damage stops at the
 process boundary, and restart cost is bounded by the tree's budget. Fail
 fast is not recklessness — it is the cheapest reliable recovery strategy
 once someone else owns the recovery.
@@ -148,11 +148,11 @@ contract (the table's first two rows); you simply stop pretending that
 scattering rescues through business logic makes a system reliable. It
 makes it quiet.
 
-## 29.3 Pattern Matching — Making State Legible
+## 26.3 Pattern Matching — Making State Legible
 
 Isolation gives each process private state; fail fast punishes broken
 invariants. Pattern matching is how you make those invariants *visible* —
-in the types-as-shapes, in the clauses, in the control flow (Ch 28).
+in the types-as-shapes, in the clauses, in the control flow (Ch 25).
 
 Three habits carry most of the value:
 
@@ -267,7 +267,7 @@ total
 
 - **The clause list is both program and document.** "What situations
   exist?" is answered by scanning the heads top-down — the exact scan the
-  runtime performs (Ch 28). When the structure of the code and the
+  runtime performs (Ch 25). When the structure of the code and the
   structure of your mental table of cases coincide, complexity stops
   compounding: a new scenario is a new clause beside its peers, not another
   level inside a nest nobody dares re-indent.
@@ -276,7 +276,7 @@ This is the quiet reason BEAM codebases stay readable late into their life:
 the language's branching primitive is the shape humans already use to think
 about situations.
 
-## 29.4 Reactor — Wisdom Packaged Into a Workflow
+## 26.4 Reactor — Wisdom Packaged Into a Workflow
 
 The frameworks this chapter closes with are, at bottom, nothing exotic: **a
 process exchanging messages with other processes** — GenServer being the
@@ -290,7 +290,7 @@ is no cross-service transaction; fail fast says a failed step should just
 stop; but an order flow that charged a card must not leave the charge
 standing when shipping fails. The resolution is the **saga**: run steps
 forward, remember completed work as data, undo it newest-first on failure.
-Here is the entire idea, using nothing but Ch 28's matching:
+Here is the entire idea, using nothing but Ch 25's matching:
 
 ```elixir
 defmodule MiniSaga do
@@ -391,7 +391,7 @@ flowchart TD
     TREE --> OUT
 ```
 
-## 29.5 The Wisdom in One Table
+## 26.5 The Wisdom in One Table
 
 When a design decision stalls, locate it on this map:
 
@@ -406,7 +406,7 @@ When a design decision stalls, locate it on this map:
 | "Many actors updating one resource?" | isolation | one owning process; its mailbox serializes updates (29.1) |
 | "Who retries after failure?" | supervision | restart policy + budget, never hand-rolled loops (27.4–27.5) |
 
-And the meta-wisdom that closes Part VI: **when you feel the urge to build
+And the meta-wisdom that closes Part V: **when you feel the urge to build
 infrastructure — pools, retries, workflows — first write the twenty-line
 version from these primitives.** The BEAM makes the small version honest;
 the ecosystem's frameworks are there for when the pattern, not the feature,
@@ -418,7 +418,7 @@ is your product.
   — the source of this wisdom, from error kernel to behaviours
 - [Joe Armstrong's thesis](https://erlang.org/download/armstrong_thesis_2003.pdf)
   — *Making reliable distributed systems in the presence of software errors*;
-  the intellectual foundation of everything in Part VI
+  the intellectual foundation of everything in Part V
 - Ch 14 — Reactor's actual DSL: compensation policies (`:retry` /
   fallback), declarative step graphs, undo ordering
 - Exercise idea: extend `MiniSaga` with per-step `max_retries` using
@@ -432,7 +432,7 @@ is your product.
 1. Why does isolation make fail fast *affordable*, rather than merely
    possible?
 2. Your GenServer receives a request that violates its protocol. What does
-   the wisdom say — return `{:error, _}` or exit? How do Ch 25–27 mechanisms
+   the wisdom say — return `{:error, _}` or exit? How do Ch 22–24 mechanisms
    carry out that answer?
 3. In the saga, why must compensation run newest-first?
 4. What does `async_nolink` + `Task.yield` change about a step crash, and
@@ -485,7 +485,7 @@ is your product.
    clause list also doubles as the documentation of existing cases.
 </details>
 
-**Next:** [Chapter 24 — The Migration Roadmap](../part-v-practice/24-migration-roadmap.md)
+**Next:** [Chapter 30 — The Migration Roadmap](../part-vi-practice/30-migration-roadmap.md)
 returns you to practice, now with the machinery fully understood.
 
 *[Back to table of contents](../README.md)*

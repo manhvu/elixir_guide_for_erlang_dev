@@ -408,7 +408,7 @@ You will meet `Stream` again in this book:
 
 - **Nx batching**: `Nx.to_batched(tensor, size)` returns a lazy stream of
   batches (Ch 19).
-- **LLM streaming**: token chunks arrive as a `Stream.resource` (Ch 22).
+- **LLM streaming**: token chunks arrive as a `Stream.resource` (Ch 28).
 - **Broadway/GenStage**: dataflow pipelines are stream-shaped (Ch 13).
 
 ## Explore More

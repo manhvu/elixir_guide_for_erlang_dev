@@ -1,9 +1,9 @@
-# Chapter 27 — Supervisors Deep Dive: Restart Trees That Hold the System Up
+# Chapter 24 — Supervisors Deep Dive: Restart Trees That Hold the System Up
 
 A supervisor has exactly one job: start children, watch them, and restart
 them according to policy — forever, without holding state anyone needs. It
 is the component that turns *let it crash* from a slogan into an operating
-mode. Chapters 25–26 built the raw material; this chapter arranges it into
+mode. Chapters 22–23 built the raw material; this chapter arranges it into
 trees that survive production.
 
 > **From Erlang you know:** Elixir's `Supervisor` **is** OTP's `supervisor`
@@ -12,7 +12,7 @@ trees that survive production.
 > maps/tuples you configured in Erlang — Elixir just gives them first-class
 > syntax and generates them from `use GenServer`.
 
-## 27.1 A Supervisor Is Just a Process With One Loop
+## 24.1 A Supervisor Is Just a Process With One Loop
 
 Strip away the DSL and a supervisor is: a process with `trap_exit = true`,
 holding a list of child specs, running a receive loop over `{:EXIT, pid,
@@ -39,7 +39,7 @@ flowchart TD
     B -->|"no"| UP["supervisor terminates<br/>reason escalates to its parent"]
 ```
 
-## 27.2 The Child Spec, Dissected
+## 24.2 The Child Spec, Dissected
 
 Every supervised process is described by one map:
 
@@ -75,7 +75,7 @@ Supervisor.child_spec({Stack, []}, id: :stack_a, restart: :transient)
 > `{ChildId, MFA, RestartType, Shutdown, ChildType, Modules}` you passed to
 > `supervisor:start_child/2`. Same semantics; the map keys are just kinder.
 
-## 27.3 Strategies — Deciding Who Else Restarts
+## 24.3 Strategies — Deciding Who Else Restarts
 
 The strategy answers one question: **when this child restarts, who else
 does?**
@@ -108,7 +108,7 @@ worker talking to a stale cache). The dependency rule from the architecture
 chapters applies inside the tree: **if B's correctness depends on A's
 liveness, order them A→B and let the strategy say so**.
 
-## 27.4 Restart Intensity — the Budget That Prevents Storms
+## 24.4 Restart Intensity — the Budget That Prevents Storms
 
 Restarting forever is not resilience; a child that dies instantly after
 every start would burn a core spinning. The supervisor therefore budgets
@@ -135,7 +135,7 @@ escalation gives you exactly one.
 > names, same semantics — the budget counts *restarts*, and only deaths that
 > trigger restarts count toward it.
 
-## 27.5 Restart Policies — Deciding Whether This Death Matters
+## 24.5 Restart Policies — Deciding Whether This Death Matters
 
 The per-child `:restart` value classifies exits:
 
@@ -146,11 +146,11 @@ The per-child `:restart` value classifies exits:
 | `:temporary` | never | one-shot jobs; things that re-register themselves |
 
 `Task` children are `:temporary` by default — a finished task must not be
-resurrected. Note how this composes with exit reasons from Ch 25: a worker
+resurrected. Note how this composes with exit reasons from Ch 22: a worker
 that finishes cleanly returns → `:normal`; a worker killed mid-flight dies
 abnormally → restarted under `:transient`.
 
-## 27.6 Shutdown — Orderly Retreat
+## 24.6 Shutdown — Orderly Retreat
 
 When the tree stops (deploy, `System.stop/0`, supervisor giving up), the
 supervisor walks its children **in reverse start order** and terminates each
@@ -161,7 +161,7 @@ according to the child's `:shutdown` value:
 - `:infinity` — wait forever (correct for supervisors-as-children; abuse
   elsewhere hangs deploys).
 
-Two facts connect directly to Chapter 26's truth table:
+Two facts connect directly to Chapter 23's truth table:
 
 - The supervisor itself traps exits — that is literally how it receives
   child deaths as messages.
@@ -169,7 +169,7 @@ Two facts connect directly to Chapter 26's truth table:
   worker traps exits; otherwise the `:shutdown` signal kills it where it
   stands. Resources needing cleanup set the flag themselves (26.6).
 
-## 27.7 Wiring Real Trees
+## 24.7 Wiring Real Trees
 
 The application callback is just the root of the tree:
 
@@ -223,7 +223,7 @@ OTP 25+ adds one more tool for trees with "optional" parts: mark children
 cleanly when all significant children end — designed for session-style
 trees that have a natural lifetime.
 
-## 27.8 DynamicSupervisor — Children Born at Runtime
+## 24.8 DynamicSupervisor — Children Born at Runtime
 
 Static specs describe what exists at boot. Fleets — one process per session,
 per upload, per connection — need children started (and replaced) later:
@@ -265,7 +265,7 @@ Notes that matter:
 > edges sanded off — per-child specs instead of one frozen MFA, and no more
 > positional `start_child` argument lists.
 
-## 27.9 Watching Trees Fail — On Purpose
+## 24.9 Watching Trees Fail — On Purpose
 
 Production debugging starts with reading crash reports; they are already
 structured:

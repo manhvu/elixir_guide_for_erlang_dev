@@ -505,6 +505,8 @@ parameter plus a manifest) rather than hoping for framework-level formats.
   (Moriarity) — chapters 4–7 cover this chapter's material in book depth
 - Exercise idea: train §19.1's MLP to >95%, then retrain with dropout
   removed and compare test accuracy — regularization you can measure
+- Practice Labs: [Chapter 33 — Two Spirals](../part-vii-ai-practice-labs/livebooks/LAB3_axon_spiral.livemd), [Chapter 34 — Fashion-MNIST CNN](../part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd), and [Chapter 35 — Character-Level LSTM](../part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) — all-new datasets, training discipline, and
+  sequence modeling
 
 ## Checkpoint
 

@@ -93,7 +93,7 @@ Two facts worth having on hand when something misbehaves:
 - Your LiveView module runs in **its own process**, spawned per tab beneath
   the endpoint's supervision. Crash it and the client reconnects and
   remounts fresh; the transport and every other user survive untouched.
-- PubSub rides on `:pg` — Erlang process groups, OTP 23+. Presence (§10.4)
+- PubSub rides on `:pg` — Erlang process groups, OTP 23+. Presence (§10.5)
   layers replica-consistent metadata on exactly that machinery.
 
 The raw Erlang baseline shows what you stop maintaining. With
@@ -155,10 +155,111 @@ and compares with the last result. Only changed fragments travel:
 Rendering cost therefore lives in *your* process and scales with what
 changed, not what the page contains. Two disciplines follow directly:
 keep `socket.assigns` minimal (every assign participates in diffing), and
-never park large blobs there — streams (§10.4) and external processes are
+never park large blobs there — streams (§10.5) and external processes are
 the right homes for collections and heavy data.
 
-## 10.3 The Minimal Mental Model
+## 10.3 How Phoenix Generates HTML
+
+Templates in Phoenix are **not** parsed at request time. Every
+`.html.heex` file is compiled to an ordinary Elixir function at build
+time — the same transformation your Erlang knowledge would predict for
+any serious template system: partial evaluation into code that builds
+`iodata`. (If you ever used `erlydtl`, which compiles Django templates to
+Erlang modules, you already hold the mental model.)
+
+### The full path of a request's HTML
+
+```mermaid
+flowchart LR
+    R["Plug router"] --> C["Controller action<br/>assigns data"]
+    C --> RD["render(conn, &quot;show.html&quot;)<br/>dispatches by format"]
+    RD --> T["Compiled template fn<br/>assigns → iodata"]
+    T --> L["Layout component<br/>wraps content"]
+    L --> P["Plug.Conn response<br/>iodata → socket"]
+```
+
+1. The controller puts data into `conn.assigns`.
+2. `render/2` looks up the compiled template for the format (`"show.html"`).
+3. The template function takes the assigns and returns `iodata` — nested
+   lists of binaries, the same structure as `io_lib:format/2` output.
+4. The layout wraps it; `Plug.Conn` sends the iodata straight to the
+   socket without flattening.
+
+### EEx vs HEEx
+
+| | EEx (`.html.eex`) | HEEx (`.html.heex`) |
+|---|---|---|
+| What it is | Template literal with `<%= %>` holes | EEx + HTML-aware compiler |
+| HTML validation | none — output is a string soup | tags/attributes validated at compile time |
+| Components | partials via string rendering | function components `<.my_component />` |
+| Escaping | manual `html_escape` | automatic — values are escaped unless wrapped in `raw/1` |
+
+HEEx knows HTML syntax. That single fact buys three things: malformed
+markup fails at compile time; every interpolated value is escaped by
+default (XSS safety is the default, not a discipline); and tags can
+compile to **function components** — any `def component(assigns)` in a
+module becomes reusable markup invoked as `<.component attr={value} />`.
+
+### What a template compiles to
+
+A template like this:
+
+```heex
+<section id={@id}>
+  <h1><%= @title %></h1>
+  <p :for={item <- @items}><%= item.name %></p>
+</section>
+```
+
+compiles (conceptually — the real code is expanded by macros at compile
+time) into something shaped like:
+
+```elixir
+def render(assigns) do
+  [
+    "<section id=\"",
+    Phoenix.HTML.safe_to_string(to_safe(assigns.id)),
+    "\">\n  <h1>",
+    Phoenix.HTML.safe_to_string(to_safe(assigns.title)),
+    "</h1>\n",
+    Enum.map(assigns.items, fn item ->
+      ["<p>", Phoenix.HTML.safe_to_string(to_safe(item.name)), "</p>"]
+    end),
+    "</section>"
+  ]
+end
+```
+
+Three properties fall out of this shape:
+
+- **Rendering is just building a list.** No interpreter walks a DOM; the
+  template *is* the code, and the BEAM compiles it like any other.
+- **Static parts are binaries** evaluated once per call — which is what
+  LiveView exploits for diffing (§10.2): the static chunks are shared,
+  only the dynamic holes re-evaluate.
+- **Escaping is inline and unconditional** — each hole passes through
+  `Phoenix.HTML` safe conversion, so injecting `<script>` in `@title`
+  renders literal text.
+
+### From Erlang you know
+
+| Erlang world | Phoenix world |
+|--------------|---------------|
+| `erlydtl` compiling Django templates to modules | HEEx compiling templates to Elixir functions |
+| `io_lib:format/2` → iodata | every render returns iodata |
+| `xmerl` structural checks | HEEx compile-time tag/attribute validation |
+| manual escaping before output | automatic `Phoenix.HTML` safe conversion |
+
+### Where LiveView fits
+
+`render/1` in a LiveView uses the *same* HEEx compiler — the only
+difference is the caller: a controller renders once per request, a
+LiveView re-renders per event into the diffing pipeline of §10.2.
+Components (`<.component />`) work identically in both, which is why the
+generated `mix phx.new --live` app shares one `CoreComponents` module
+between controller views and LiveViews.
+
+## 10.4 The Minimal Mental Model
 
 A LiveView is a GenServer whose "messages" include DOM events and whose
 "reply" is a diffed UI update:
@@ -209,7 +310,7 @@ Note that `mount/3` runs twice per tab: once during the initial HTTP render
 and subscriptions belong behind the `connected?/1` check so static HTML
 generation stays side-effect free.
 
-## 10.4 Step-by-Step: First Real-Time App
+## 10.5 Step-by-Step: First Real-Time App
 
 ```bash
 mix phx.new realtime_demo --live     # generates app + LiveView setup
@@ -300,7 +401,7 @@ Properties worth internalizing:
 Rule of thumb: assigns for scalar and summary state; streams for
 collections the user scrolls.
 
-## 10.5 Why This Wins for Real-Time Workloads
+## 10.6 Why This Wins for Real-Time Workloads
 
 | Property | Why It Matters |
 |----------|----------------|
@@ -320,7 +421,7 @@ control planes.
 > architecture built on a runtime whose fundamental abstraction is already
 > concurrent, stateful, isolated processes.
 
-## 10.6 Telemetry: Watching the Machine Think
+## 10.7 Telemetry: Watching the Machine Think
 
 Phoenix emits `:telemetry` events at every interesting boundary — the same
 instrumentation convention you know from OTP libraries that wrap `logger`:
@@ -349,7 +450,7 @@ Attaching a handler is plain function registration:
 
 In production, `Telemetry.Metrics` aggregates the same events into console,
 StatsD, or Prometheus reporters — metrics without an agent process invented
-by you. Combined with Observer (§10.4) you get both micro views (one
+by you. Combined with Observer (§10.5) you get both micro views (one
 process) and macro views (fleet-wide rates) on day one.
 
 ## Explore More
@@ -360,7 +461,7 @@ process) and macro views (fleet-wide rates) on day one.
   handle_event lifecycle diagram is worth printing
 - [Presence guide](https://hexdocs.pm/phoenix/presence.html) — CRDT-based
   presence built on PubSub; zero extra infra
-- Exercise idea: build the presence demo from §10.4, then kill a node
+- Exercise idea: build the presence demo from §10.5, then kill a node
   (`kill -9` the daemon!) and watch Presence update across survivors —
   fault tolerance as a spectator sport
 

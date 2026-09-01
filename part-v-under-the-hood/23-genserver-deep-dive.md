@@ -1,4 +1,4 @@
-# Chapter 26 — GenServer Under the Microscope
+# Chapter 23 — GenServer Under the Microscope
 
 `GenServer` is the most used behaviour in Elixir and the least understood:
 most people learn its *callback shapes* and never see the machinery that
@@ -15,7 +15,7 @@ bodies are buried.
 > differences are ergonomic: atoms instead of quoted messages,
 > `handle_continue`, better stacktraces, `child_spec` generation.
 
-## 26.1 What the Behaviour Buys You
+## 23.1 What the Behaviour Buys You
 
 Your hand-rolled counter from 25.7 had a loop, a reply convention, and
 nothing else. Compare what production traffic demands:
@@ -38,7 +38,7 @@ traffic with reserved priorities. Your loop never answers them; a
 loop in production** — not because loops fail, but because they are blind to
 the tooling.
 
-## 26.2 The Two Sides of Every GenServer Module
+## 23.2 The Two Sides of Every GenServer Module
 
 Every module splits into a **client API** (functions other processes call)
 and **callback modules** (functions `gen_server` invokes). Keeping them
@@ -80,7 +80,7 @@ iex> Stack.pop()
 Note the discipline points:
 
 - **`use GenServer` generates `child_spec/1`** so the module can appear
-  directly in a supervision tree (Ch 27). It also provides default callbacks
+  directly in a supervision tree (Ch 24). It also provides default callbacks
   you have not defined — which is why omitting `handle_info/2` compiles yet
   leaks (26.5).
 - **The API functions never touch state.** They package requests. All state
@@ -103,7 +103,7 @@ handlers defer work to a step that runs *after* the mailbox is polled once
 more — ideal for expensive post-start setup without delaying startup
 itself, and far cleaner than sending yourself an init message by hand.
 
-## 26.3 Anatomy of a `call` — the Real Protocol
+## 23.3 Anatomy of a `call` — the Real Protocol
 
 `GenServer.call/3` is not magic. It is precisely the monitor-plus-ref
 pattern from 25.4, executed on the caller's side:
@@ -199,7 +199,7 @@ end
 Deferred replies are also how long-poll style APIs avoid holding the whole
 server hostage.
 
-## 26.4 `handle_info` — Where Stray Messages Go
+## 23.4 `handle_info` — Where Stray Messages Go
 
 Messages that arrive without the `$gen_call`/`$gen_cast` envelope land in
 `handle_info/2`. Sources you *will* meet: `Process.send_after/3` timers,
@@ -218,7 +218,7 @@ end
 Silent dropping is not merely impolite — it hides protocol bugs for months.
 A log line converts them into day-one discoveries.
 
-## 26.5 Idle Timeouts and Hibernation
+## 23.5 Idle Timeouts and Hibernation
 
 Two knobs control a server's behavior between messages:
 
@@ -248,7 +248,7 @@ end
 > Timeout}` from `gen_server` callbacks. Elixir adds nothing but syntax —
 > including the `{noreply, State, :hibernate}` fourth-element form.
 
-## 26.6 `terminate/2` — the Truth Table
+## 23.6 `terminate/2` — the Truth Table
 
 `terminate/2` is a cleanup hook, not a destructor. Whether it runs depends
 on how death arrives — the dividing line is whether termination is
@@ -274,13 +274,13 @@ signal:
 
 This is why servers holding resources (sockets, files, NIF handles) set
 `Process.flag(:trap_exit, true)` in `init/1`, and why supervisors give
-children a shutdown grace period (Ch 27).
+children a shutdown grace period (Ch 24).
 
 And the corollary that saves production nights: **do not put correctness-
 critical work only in `terminate/2`** — a kill or untrapped crash skips it.
 Persist incrementally, or make recovery cheap instead of shutdown perfect.
 
-## 26.7 Debugging a Live Server
+## 23.7 Debugging a Live Server
 
 The `:sys` module works identically to Erlang — because it *is* it:
 
@@ -308,9 +308,9 @@ pid = Process.whereis(Stack)
 call inside a callback.
 
 For whole-tree views, `:observer.start()` (from a GUI-capable node) shows
-mailbox depths, memory, and supervisor structure live — Ch 27 uses it again.
+mailbox depths, memory, and supervisor structure live — Ch 24 uses it again.
 
-## 26.8 The Pitfall Catalog
+## 23.8 The Pitfall Catalog
 
 Each of these is a production incident with a name:
 
@@ -336,7 +336,7 @@ Each of these is a production incident with a name:
   writes (see Ch 13's Broadway/Ecto notes and the skill's OTP patterns).
 - **Catching everything in callbacks.** Rescuing around business logic
   converts crashes into corrupted-state zombies — the opposite of let-it-
-  crash. Let the supervisor restart clean (Ch 27); rescue only at boundaries.
+  crash. Let the supervisor restart clean (Ch 24); rescue only at boundaries.
 
 ## Explore More
 
@@ -388,6 +388,6 @@ Each of these is a production incident with a name:
    skip it — so critical persistence cannot rely on it.
 </details>
 
-**Next:** [Chapter 27 — Supervisors & Restart Trees](27-supervision-deep-dive.md)
+**Next:** [Chapter 24 — Supervisors & Restart Trees](24-supervision-deep-dive.md)
 
 

@@ -249,7 +249,7 @@ Honest thresholds, in the framework's own terms:
 
 - **Yes**: fleets of similar actors (per-user / per-ticket / per-device),
   event-driven behavior with many entry points, multi-agent coordination, or
-  agentic AI loops (paired with Ch 22)
+  agentic AI loops (paired with Ch 28)
 - **No**: a handful of singleton processes with two call sites — that is a
   `gen_server`, and you should write the `gen_server`
 
