@@ -350,10 +350,50 @@ This replaces Erlang's `fun X -> X * 10 end` and `fun lists:max/1`-style
 references. When you see `&Mod.fun/arity` in a pipe chain, mentally read
 "pass that function itself along."
 
-### Anonymous Functions Are Closures — Frozen Ones
+One restriction: `&` captures *functions* only — a macro like
+`Integer.is_even/1` cannot be captured (`cannot capture macro` error), and
+calling it unqualified needs `require Integer` first. Guard-safe arithmetic
+needs neither:
 
-Like Erlang `fun`s, Elixir `fn`s capture surrounding bindings. Since nothing
-rebinds, the capture is effectively a frozen snapshot:
+```elixir
+Enum.filter(1..6, &(rem(&1, 2) == 0))              #=> [2, 4, 6]
+require Integer
+Enum.filter(1..6, fn n -> Integer.is_even(n) end)  #=> [2, 4, 6]
+```
+
+### Captured Functions with Bound Args
+
+Documentation and discussions often say "a captured function with bound
+args." The idea: *take a function, pre-fill some arguments, and hand back a
+function needing only the rest.* Four related but distinct concepts hide
+behind that phrase — learn to tell them apart:
+
+| Concept | Example | What's captured/bound? |
+|---------|---------|------------------------|
+| Function capture | `&String.upcase/1` | The function itself, no args |
+| Closure | `fn x -> x + n end` | Variable `n` from outer scope |
+| Partial application | `fn x -> add.(10, x) end` | Argument `10` |
+| Capture with placeholder | `&(&1 + 10)` | `10` fixed; `&1` still variable |
+
+**1. Plain capture — the function itself, nothing bound.** `&String.upcase/1`
+references the existing function without calling it:
+
+```elixir
+iex> fun = &String.upcase/1
+iex> fun.("hello")
+"HELLO"
+```
+
+**2. Closure — variables from the enclosing scope are baked in.** Like an
+Erlang `fun`, an Elixir `fn` captures surrounding *bindings*, and since
+nothing rebinds, the capture is a frozen snapshot:
+
+```elixir
+prefix = "Hello"
+
+greet = fn name -> "#{prefix}, #{name}!" end   # prefix is bound in HERE
+greet.("Manh")                                 #=> "Hello, Manh!"
+```
 
 ```elixir
 threshold = 10
@@ -364,9 +404,133 @@ over?.(50)                           #=> true — still comparing against 10!
                                      #   (a live binding would give false)
 ```
 
-The Erlang equivalent behaves identically (`Over = fun(X) -> X > Threshold
-end`), so this is confirmation rather than news — but it explains why
-"stale closure" bugs from mutable languages simply cannot happen here.
+The Erlang equivalents (`Greet = fun(Name) -> ... end` closing over
+`Prefix`, `Over = fun(X) -> X > Threshold end`) behave identically, so this
+is confirmation rather than news — but it explains why "stale closure" bugs
+from mutable languages simply cannot happen here.
+
+**3. Partial application — bind *arguments*, not just variables.** Fix the
+leading argument(s) of a function and keep the tail open:
+
+```elixir
+add = fn a, b -> a + b end
+add_10 = fn b -> add.(10, b) end    # 10 is bound; b remains free
+
+add_10.(5)                          #=> 15
+```
+
+The capture operator makes this one line — bound args written literally,
+`&1` standing for the argument still to come:
+
+```elixir
+add = &Kernel.+/2
+add_10 = &add.(10, &1)              # read: "call add with 10 and my arg"
+
+add_10.(5)                          #=> 15
+```
+
+You will meet this constantly with `Enum` callbacks — the surrounding value
+rides along inside the function value:
+
+```elixir
+factor = 10
+Enum.map([1, 2, 3], fn x -> x * factor end)   #=> [10, 20, 30]
+# equivalently, with the factor bound via the placeholder form:
+Enum.map([1, 2, 3], &(&1 * 10))               #=> [10, 20, 30]
+```
+
+**4. Placeholder capture — partial application's inline sugar.** `&(&1 + 10)`
+is a function whose `10` was fixed at creation; `&1` remains variable. The
+distinction to hold onto: in `&(&1 + n)` the *current value* of `n` is
+captured (a closure over `n`), whereas in `&(&1 + 10)` the literal is simply
+part of the expression — there is nothing to go stale.
+
+> **From Erlang you know:** all four ideas already exist in Erlang — `fun
+> lists:max/1` (capture), `fun(X) -> X > Threshold end` (closure), `fun(B) ->
+> Add(10, B) end` (partial application). Elixir adds only the `&` shorthand
+> with `&1, &2…` placeholders, which turns the partial-application pattern
+> from a hand-written wrapper into a one-liner.
+
+### Reading `&(...)` — Placeholders, Arity, and Bound Values
+
+The placeholder form confuses everyone on first sight. The trick is to
+separate the two `&` roles hiding in `&(&1 + &2)`:
+
+- the **outer `&`** says: "turn this expression into a function"
+- **`&1`, `&2`, `&3`** are the arguments that function will receive
+
+So `&(&1 + &2)` reads: "make a function whose body is *first arg + second
+arg*" — exactly `fn a, b -> a + b end`:
+
+```elixir
+iex> add = &(&1 + &2)
+iex> add.(10, 20)
+30
+```
+
+Two gotchas to internalize early. First, `&1`/`&2` are *not* variables —
+they are syntactic slots that exist only inside the `&(...)` expression, so
+`add.(&1, &2)` is a compile error. Second, the highest placeholder number
+*is* the arity:
+
+```elixir
+iex> double = &(&1 * 2)        # one placeholder → arity 1
+iex> double.(10)
+20
+iex> triple = &{&1, &2, &3}    # three placeholders → arity 3
+iex> triple.(10, 20, 30)
+{10, 20, 30}
+```
+
+So `&(&1 + &2 + &3)` compiles to `fn a, b, c -> a + b + c end`, and calling
+it with two arguments raises `BadArityError` — same as calling any Erlang fun
+with the wrong count.
+
+Parentheses define the body clearly. `& &1 + &2` happens to parse as
+`&(&1 + &2)` (capture binds tighter than `+`), but `&` grabs a single
+expression, and with mixed operators or nested calls the unparenthesized
+form gets hard to read — and ambiguous to the parser in argument lists. Wrap
+the body: `&(&1 + &2)`. `mix format` enforces this for you.
+
+The comparison worth memorizing — two ways to get the same function:
+
+```elixir
+add = &(&1 + &2)    # build a new anonymous function...
+add = &Kernel.+/2   # ...or capture the EXISTING Kernel.+/2
+
+add.(10, 20)        #=> 30 either way
+```
+
+`&Kernel.+/2` says "give me the function `+` with arity 2" — the `/2` is the
+arity suffix, the same notation as `String.upcase/1` in docs. The placeholder
+form builds the function fresh; the `/arity` form references one that already
+exists.
+
+Where this pays off daily — `Enum` callbacks and sorters:
+
+```elixir
+iex> Enum.map([1, 2, 3, 4], &(&1 * 2))       #=> [2, 4, 6, 8]
+iex> users = [%{name: "Bob", age: 30}, %{name: "Alice", age: 20}]
+iex> Enum.sort_by(users, & &1.age)           # fn u -> u.age end
+[%{name: "Alice", age: 20}, %{name: "Bob", age: 30}]
+```
+
+And the tie back to the previous section: placeholders are the *dynamic*
+slots; anything else in the body is a **bound value**:
+
+```elixir
+x = 10
+fun = &(&1 + x)    # &1 dynamic, x bound (a closure over the current value)
+
+fun.(5)            #=> 15
+```
+
+So `&(&1 + &2)` has two dynamic arguments, while `&(&1 + x)` has one dynamic
+argument plus one bound value. The mental model: read `&(...)` as "make this
+expression into a function," then translate each `&n` to "the n-th argument."
+`&(&1 * 2)` → `fn x -> x * 2 end`. `& &1.name` → `fn x -> x.name end`. Once
+that translation is automatic, the syntax stops being mysterious — it is
+Elixir's compact lambda notation.
 
 ### Guards (`when`) — Same Idea, Richer Library
 
@@ -787,6 +951,9 @@ and you are simply reading code.
    left-hand side: `&&` or `and`?
 7. In a `with` clause, what happens when a `<-` pattern does not match the
    step's return value?
+8. Is `&(&1 * factor)` a closure, a partial application, or both? What does
+   it capture, and what happens to the resulting function if `factor` is
+   rebound afterwards?
 
 <details><summary>Answers</summary>
 
@@ -804,6 +971,11 @@ and you are simply reading code.
 7. Execution short-circuits into the `else` block with the unmatched value
    (or returns that value unchanged if there is no `else`). Matched steps
    bind and continue down the chain.
+8. Both. It is a partial application whose multiplier comes from a closure
+   over `factor`: the *current binding* is captured at creation, so rebinding
+   `factor` afterwards changes nothing — the function keeps multiplying by
+   the old value (frozen snapshot, like an Erlang `fun` closing over a
+   variable).
 </details>
 
 **Next:** [Chapter 3 — Tooling: From rebar3 to Mix](03-tooling-from-rebar3-to-mix.md)
