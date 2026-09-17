@@ -242,7 +242,10 @@ results =
 ```
 
 `max_concurrency` + `timeout`: GenStage's demand-based flow control in
-one option.
+one option. (The underlying `Task.async_stream` failure semantics —
+laziness over tasks, the `{:ok, _}/{:exit, _}` contract — are §5.5.2;
+note `max_concurrency` bounds parallelism, not provider rate — a 429
+still needs the retry policy below.)
 
 ### Retry Policy: Idempotent, Transient, Deadline-Budgeted
 

@@ -322,13 +322,14 @@ Three properties worth memorizing:
 
 1. **Lazy open** — the file opens only when the first `Enum` consumer
    pulls; building and passing the stream costs nothing.
-2. **Close on completion** — the after-fun runs when the stream drains to
-   completion: natural exhaustion or `Stream.run/1`.
-3. **Abandonment leaks** — an early `Enum.take/2` exit (or discarding the
-   stream mid-consumption) skips the after-fun, leaving the handle open
-   until GC gets to it. Wrap uncertain consumption in `Stream.run/1` — the
-   same discipline as pairing `file:open` / `file:close`, enforced by
-   structure instead of review.
+2. **Close on completion or early halt** — after successful initialization,
+   the after-fun runs both on natural exhaustion and when a consumer such
+   as `Enum.take/2` stops early. Taking two lines closes the file; draining
+   the remaining lines with `Stream.run/1` is unnecessary.
+3. **Cleanup has limits** — constructing a stream without consuming it
+   opens nothing. Normal enumeration also runs cleanup if processing
+   raises, but forcibly killing the consuming process can bypass cleanup.
+   Do not rely on garbage collection to manage external resources.
 
 ### Building Sequences: unfold and chunking
 
@@ -350,6 +351,41 @@ iex> Enum.chunk_every(1..6, 4, 2, :discard)   # window of 4, step 2
 ```
 
 Between `unfold` and `chunk_while`, most hand-rolled generators disappear.
+
+In practice you rarely hand-roll the file wrapper at all — `File.stream!/1`
+is exactly that `Stream.resource` machine, built in:
+
+```elixir
+iex> File.stream!("README.md") |> Enum.take(2) |> length()
+2
+```
+
+### Two Limits of Laziness
+
+Two behaviors surprise people who meet `Stream` after `Enum`:
+
+1. **Laziness is not concurrency.** A stream is a single-process,
+   single-pass pull machine — elements flow one at a time, in order, in
+   the consuming process. Parallelizing work per element is a different
+   tool: `Task.async_stream/3` (Ch 05) or GenStage/Broadway (Ch 13).
+2. **Re-enumeration re-runs the work.** A composed stream is a recipe,
+   not a cache — every consumer re-executes every step, including side
+   effects:
+
+```elixir
+iex> tracked = Stream.map(1..3, fn i -> send(self(), {:ran, i}); i end)
+iex> Enum.to_list(tracked); Enum.to_list(tracked)
+[1, 2, 3]
+[1, 2, 3]
+iex> # the fun ran 6 times, not 3 — need it twice? materialize once first
+```
+
+The flip side: laziness composes with concurrency when the *source* is
+task-shaped. `Task.async_stream/3` returns a stream that only launches
+work as the consumer pulls — `|> Enum.take(3)` over ten items never starts
+the remaining seven (it typically overshoots by `max_concurrency - 1`
+in-flight tasks, which the puller then shuts down unused). Bounded
+fan-out (§28.4) is that property plus `max_concurrency`.
 
 ## 4.4 Choosing Between Them
 
@@ -422,6 +458,10 @@ You will meet `Stream` again in this book:
 - Exercise: take an eager pipeline from your own code, convert to `Stream`,
   and measure memory with `:erlang.memory(:processes)` before/after on large
   input — feel the difference instead of believing it
+- Integration exercise: read a large log file with `File.stream!/1`, trim
+  and filter lines lazily, fan the expensive ones out through
+  `Task.async_stream(..., max_concurrency: 8)`, and fold the results with
+  `Enum.reduce` — the whole shape of this chapter in one pipeline
 
 ## Checkpoint
 

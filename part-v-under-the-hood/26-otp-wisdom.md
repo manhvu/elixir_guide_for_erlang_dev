@@ -347,7 +347,8 @@ end
 ```
 
 (Verified shape: a raising step arrives as `{:exit, {exception, stacktrace}}`
-while the saga process lives on to compensate.)
+while the saga process lives on to compensate. This is §5.5.2's failure
+matrix — `async_nolink` + `yield || shutdown` — applied to workflow steps.)
 
 **Parallelize what is independent.** Because concurrency is just more
 processes — spawning costs microseconds and message passing needs no locks

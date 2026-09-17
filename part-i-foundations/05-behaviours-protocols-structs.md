@@ -476,6 +476,130 @@ and nothing else; `Task` for fire-and-collect work; skip straight to
 `GenServer` when there are multiple message kinds or timers. None of these
 replace ETS for shared read-heavy caches (same rule as Erlang).
 
+### 5.5.1 Agent — State Without a Server
+
+The demo above shows two of Agent's three access modes. The full picture:
+
+```elixir
+{:ok, pid} = Agent.start_link(fn -> 0 end)
+
+# get: read-only — the fun receives state, returns a value
+Agent.get(pid, & &1)                          #=> 0
+
+# update: write-only — the fun returns the new state
+Agent.update(pid, &(&1 + 1))                  # state is now 1
+
+# get_and_update: atomic read-modify-write — the fun returns
+# {value_to_caller, new_state}, both decided INSIDE the agent
+Agent.get_and_update(pid, fn n -> {n * 10, n + 1} end)  #=> 0
+Agent.get(pid, & &1)                          #=> 1
+
+# cast: fire-and-forget update, caller never learns when it ran
+Agent.cast(pid, &(&1 + 1))
+```
+
+`get_and_update` is the one to internalize: because the pair is computed
+inside the agent process, "read the current value and change it" is one
+atomic step — no read-then-write race between clients. The same shape you'd
+give a `gen_server`'s `handle_call` returning both reply and new state.
+
+Callbacks run **in the agent process**, serializing all clients. A slow or
+raising fun blocks everyone — and a raise kills the agent, exactly like a
+crashing `handle_call` kills a `gen_server`:
+
+```elixir
+{:ok, _} = Supervisor.start_link([{MyApp.Counter, 42}], strategy: :one_for_one)
+Agent.get(MyApp.Counter, & &1)                #=> 42
+try do
+  Agent.update(MyApp.Counter, fn _ -> raise "bad" end)
+catch
+  :exit, _ -> :ok                             # caller catches the agent exit
+end
+Agent.get(MyApp.Counter, & &1)                #=> 42 — again
+```
+
+The second `get` returning 42 is the lesson: the supervisor restarted the
+agent from its `start_link` fun, so every mutation since startup is gone.
+Agent state is restartable-ephemeral — important state needs persistence
+or belongs in a stateful GenServer with `handle_continue` recovery (Ch 23).
+
+In production you wrap the PID behind a named module API instead of passing
+raw PIDs around:
+
+```elixir
+defmodule MyApp.Counter do
+  use Agent
+
+  def start_link(init), do: Agent.start_link(fn -> init end, name: __MODULE__)
+  def inc(by), do: Agent.cast(__MODULE__, &(&1 + by))
+  def value, do: Agent.get(__MODULE__, & &1)
+end
+```
+
+| Need | Reach for |
+|------|-----------|
+| State, nothing else; simple get/set | `Agent` |
+| Timers, multiple message kinds, complex transitions | `GenServer` (Ch 23) |
+| Read-heavy shared data, must survive crashes | `:ets` (Ch 22) — no serialization, no callbacks |
+
+### 5.5.2 Task — The Failure Matrix
+
+`Task.async` + `await` is the happy path. What matters for real systems is
+what happens on the three unhappy paths — crash, timeout, and caller death.
+Each variant answers one question: *who dies with the failure?*
+
+```elixir
+# 1. Plain async: linked. A task crash KILLS THE CALLER too.
+task = Task.async(fn -> exit(:boom) end)
+Task.await(task)
+#=> the caller exits with :boom — the link propagates the exit
+
+# 2. await with a timeout: the CALLER exits, not the task
+task = Task.async(fn -> Process.sleep(10_000) end)
+Task.await(task, 100)
+#=> exits the caller: {:timeout, {Task, :await, [task, 100]}}
+#   the task keeps running unobserved in the background
+
+# 3. Supervised + nolink: failure arrives as a VALUE, caller survives
+{:ok, _} = Task.Supervisor.start_link(name: MyApp.TaskSup)
+task = Task.Supervisor.async_nolink(MyApp.TaskSup, fn -> exit(:boom) end)
+
+case Task.yield(task, 5_000) || Task.shutdown(task) do
+  {:ok, result} -> result                  # completed in time
+  {:exit, reason} -> {:error, reason}      # crashed — we did not
+  nil -> {:error, :timeout}                # yield timed out, shutdown killed it
+end
+```
+
+The `yield/2 || shutdown/1` pair is the workhorse: `Task.yield/2` waits up
+to the timeout and returns `{:ok, _}`, `{:exit, _}`, or `nil` — a value you
+pattern-match, never an exit. `Task.shutdown/1` cleans up the straggler
+when the yield gave up. Ch 26 builds saga error handling directly on this
+triple; Ch 28's fan-out uses its bounded cousin:
+
+```elixir
+# Many items, bounded concurrency, per-item timeout:
+results =
+  prompts
+  |> Task.async_stream(&LLM.complete/1,
+      max_concurrency: 16, timeout: 30_000, on_timeout: :kill_task)
+  |> Enum.map(fn
+    {:ok, result} -> result
+    {:exit, reason} -> {:error, reason}
+  end)
+```
+
+`max_concurrency` bounds how many run **at once** — verified easily by
+counting concurrent executions inside the fun. It is a parallelism bound,
+not a rate limit: an API that allows 10 requests/second still needs retry
+handling (§28.4's `retry: :transient`) even at `max_concurrency: 1`.
+
+| Situation | Use |
+|-----------|-----|
+| Quick parallel work, caller *wants* to die on failure | `Task.async` + `await` |
+| Failure must be a value; caller outlives crashes | `Task.Supervisor.async_nolink` + `yield/shutdown` |
+| Bounded parallel map over many items | `Task.async_stream` + `max_concurrency` |
+
 ## Explore More
 
 - [Module attributes & behaviours guide](https://hexdocs.pm/elixir/module-attributes.html)
@@ -488,6 +612,9 @@ replace ETS for shared read-heavy caches (same rule as Erlang).
 - Exercise idea: implement the same "pluggable serializer" twice — once as a
   behaviour with two modules, once as a protocol with two impls — then note
   which version made the *caller's* life easier and why
+- Exercise: reproduce §5.5.2's failure matrix in `iex` — a crashing
+  `Task.async`, an `await` timeout, and an `async_nolink` + `yield` — and
+  observe who dies in each case before reading the comments
 
 ## Checkpoint
 
@@ -495,6 +622,9 @@ replace ETS for shared read-heavy caches (same rule as Erlang).
 2. When does a protocol beat a behaviour?
 3. What makes `use GenServer` different from `@behaviour :gen_server`?
 4. Which standard protocol must a type implement for `"#{term}"` to work?
+5. Which `Agent` function makes "read and replace state" atomic?
+6. In `Task.async_stream(..., max_concurrency: 4)`, what exactly does the 4
+   bound — and what does it *not* bound?
 
 <details><summary>Answers</summary>
 
@@ -511,6 +641,12 @@ def encode(term), do: :erlang.term_to_binary(term)
    default child-spec/callback boilerplate into your module.
 4. `String.Chars` — interpolation calls `to_string/1`, which dispatches
    through it (`List.Chars` is its charlist sibling).
+5. `Agent.get_and_update/3` — the `{value, new_state}` pair is computed
+   inside the agent process, so no other client can read or write between
+   the read and the write.
+6. It bounds tasks running *simultaneously* (a parallelism bound). It does
+   not bound requests per unit of time — that's rate limiting (§28.4) —
+   nor total work submitted.
 </details>
 
 **Next:** [Chapter 6 — Metaprogramming & DSLs](../part-ii-language/06-metaprogramming-and-dsls.md)
