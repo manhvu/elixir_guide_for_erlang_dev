@@ -8,8 +8,13 @@ into, upgraded while running.
 
 > **Why this matters:** everything here has an Erlang analogue — rebar3
 > profiles ↔ Mix environments, `sys.config` ↔ `runtime.exs`, `systools` +
-> `release_handler` ↔ `mix release` + `bin/app upgrade`. You are learning new
-> names for machinery you already trust.
+> `release_handler` ↔ `mix release` plus a hand-driven `release_handler`.
+> You are learning new names for machinery you already trust.
+>
+> One difference is worth naming before you need it: **the `.appup` file is
+> yours.** rebar3 could generate relups from a callback module; Mix does not,
+> because it cannot know what your processes should do with new state. Ch 09.8
+> is the chapter section where that bites.
 
 ## 9.1 What Mix Actually Does
 
@@ -19,17 +24,24 @@ Mix is an orchestrator, not a compiler. When you run `mix compile`, it:
 2. Resolves and fetches dependencies declared in `deps/0`
 3. Compiles dependencies first, your app last
 4. Tracks per-file changes in manifests so only stale files recompile
-5. Consolidates protocols (Ch 05) so dispatch stops being dynamic
+   (the graph Ch 08 §8.5 describes)
+5. Consolidates protocols (Ch 05) so dispatch stops being dynamic — those
+   `consolidated/*.beam` files in the build tree are the artifact
 
 ```mermaid
 flowchart TD
     A["mix compile"] --> B["Evaluate mix.exs"]
     B --> C["Resolve deps<br/>(Hex / git / path)"]
-    C --> D["Compile dependencies<br/>_build/dev/lib/*.ez"]
-    D --> E["Compile your app<br/>per-file manifest tracking"]
-    E --> F["Consolidate protocols<br/>fast, static dispatch"]
-    F --> G["_build/dev/lib/my_app/ebin/*.beam"]
+    C --> D["Compile dependencies<br/>_build/dev/lib/<dep>/ebin/*.beam"]
+    D --> E["Compile your app<br/>.mix/compile.elixir manifests"]
+    E --> F["Write your .app<br/>ebin/my_app.app"]
+    F --> G["Consolidate protocols<br/>consolidated/*.beam"]
+    G --> H["_build/dev/lib/my_app/ebin/*.beam<br/>+ hello.app"]
 ```
+
+(The `.ez` in older diagrams is Distillery's archive format. Mix does not
+produce archives — deps are plain directories with `ebin/`, the same shape
+you get from `rebar3`. Ch 08 §8.1 shows the tree this produces.)
 
 Everything lands in `_build/<env>/` — the same shape as rebar3's `_build`,
 including the per-profile split you already know.
@@ -93,10 +105,11 @@ $ ls _build                    # isolated build universes
 dev  prod
 ```
 
-> `mix release` always selects `:prod` itself, regardless of ambient
-> `MIX_ENV`. The real slip is elsewhere: a Docker layer running plain
-> `mix deps.compile` *before* setting `MIX_ENV=prod` compiles everything
-> twice and busts the cache.
+> A bare `mix release` builds `_build/**dev**/rel/...` — the task does not
+> select `:prod` for you. Verified on 1.20.4. Always write
+> `MIX_ENV=prod mix release`. The other common slip compounds it: a Docker
+> layer running plain `mix deps.compile` *before* setting `MIX_ENV=prod`
+> compiles everything twice and busts the cache.
 
 ## 9.3 Custom Tasks and Aliases
 
@@ -126,20 +139,41 @@ end
 ```
 
 ```console
+$ mix hello.greet Ada
+Hello, Ada!
+
 $ mix hello.great Ada     # typo → Mix suggests the closest task
 ** (Mix) The task "hello.great" could not be found. Did you mean "hello.greet"?
 
-$ mix hello.greet Ada
-Hello, Ada!
+$ mix help hello.greet
+                                mix hello.greet
+There is no documentation for this task
 ```
+
+All three outputs are real, which means the `@shortdoc` in the listing only
+appears once you also ship a `@moduledoc` (as above) — `mix help` reads the
+moduledoc, `mix help` *listing* reads the shortdoc. Worth knowing before you
+assume your task is invisible for a mysterious reason.
 
 Notes worth adopting immediately:
 
-- `@shortdoc` puts the task in `mix help` output — document every public task
+- `@shortdoc` puts the task in the `mix help` task list; `@moduledoc` is what
+  `mix help <task>` prints
 - `@impl Mix.Task` catches signature mistakes at compile time (Ch 05 habit)
 - `Mix.shell().info/1` instead of `IO.puts` so tests can capture output
-- `@requirements ["app.config"]` (or `"app.start"`) makes a task depend on
-  your application being configured/started before `run/1` fires
+- `@requirements ["app.config"]` makes a task depend on your application being
+  *configured* before `run/1` fires; use `"app.start"` if it needs the
+  supervision tree up. This is Mix's plugin lifecycle: `"app.config"` runs
+  your task after configuration, `"app.start"` after boot. A mistyped
+  requirement fails loudly at the task level:
+
+  ```text
+  $ mix n.app
+  ** (Mix) The task "nosuchapp.start" could not be found
+  ```
+
+  which is friendlier than the failure mode it replaces — a task that reads
+  `Application.get_env/3`, gets `nil`, and misbehaves somewhere unrelated.
 
 Aliases chain existing tasks declaratively inside `mix.exs`:
 
@@ -194,6 +228,20 @@ if config_env() == :prod do
 end
 ```
 
+The `!` vs non-`!` choice in that snippet is a policy decision, so know what
+each buys:
+
+```elixir
+System.get_env("PORT")                       #=> nil when unset
+System.fetch_env!("PORT")                    #=> "8080", or raises:
+# System.EnvError: could not fetch environment variable "PORT" because it is not set
+```
+
+`fetch_env!/1` raising during boot is usually what you want for a value the
+app cannot run without — it fails at deploy time with a clear message rather
+than at the first request that needs the setting. Use `get_env/2` (with a
+default) for everything genuinely optional.
+
 Reading values back follows one rule you should burn in:
 
 ```elixir
@@ -219,7 +267,7 @@ Follow `pool_size` from source to process:
 
 | Stage | Where written | Evaluated | Value |
 |-------|---------------|-----------|-------|
-| Hard-coded default | in a module function | compile time | `10` |
+| Hard-coded default | in a module function | evaluated on each call | `10` |
 | Build defaults | `config/config.exs` | once per build | `pool_size: 10` |
 | Env override | `config/prod.exs` | merged over defaults | `pool_size: 20` |
 | Runtime override | `config/runtime.exs` | every boot | from `POOL_SIZE` |
@@ -332,8 +380,12 @@ The generated tree — annotated against what rebar3's release gives you:
 ```text
 _build/prod/rel/hello/
 ├── bin/
-│   └── hello                  ← control script: start/console/rpc/upgrade...
-├── erts-15.2/                 ← private copy of the VM — no system install needed
+│   └── hello                  ← control script: start/rpc/remote/stop...
+│
+├── erts-17.0.5/               ← private copy of the VM — no system install needed
+│                                 (the number tracks OTP: 15.x = OTP 27,
+│                                  16.x = OTP 28, 17.x = OTP 29. Check
+│                                  `:erlang.system_info(:otp_release)`.)
 ├── lib/
 │   ├── hello-0.1.0/ebin/      ← your app, exactly an OTP app directory
 │   ├── jason-1.4.4/ebin/
@@ -402,10 +454,16 @@ stripped release, some tracing tools). Keep chunks selectively:
 ```elixir
 [
   releases: [
-    hello: [strip_beams: [keep: ["Docs"]]]
+    hello: [strip_beams: [keep: ["Docs", "Dbgi"]]]
   ]
 ]
 ```
+
+Keeping only `Docs` drops `Dbgi`, and with it `abstract_code` — which means
+no `dbg` call tracing, no Dialyzer PLT against these beams, and no readable
+disassembly in production. Keeping both costs disk and buys you the ability to
+debug a running node with the same tooling you use in dev. Strip aggressively
+only once you have decided you will never need it.
 
 For reproducible archives, `SOURCE_DATE_EPOCH` pins timestamps: identical
 inputs plus the same epoch produce identical tarballs, making
@@ -419,13 +477,30 @@ diagram:
 ```bash
 $ mkdir /tmp/inspect && tar xzf _build/prod/hello-0.1.0.tar.gz -C /tmp/inspect
 $ cat /tmp/inspect/releases/start_erl.data
-15.2 0.1.0                      # ERTS version paired with release version
+17.0.5 0.1.0                    # ERTS version paired with release version
 $ cat /tmp/inspect/releases/0.1.0/hello.rel
-{release,{"hello","0.1.0"},{erts,"15.2"},
-         [{kernel,"..."},{stdlib,"..."},{sasl,"..."},{hello,"0.1.0"},...]}.
-$ ls /tmp/inspect/lib/hello-0.1.0/ebin
-Elixir.Hello.beam ...
+{release,{"hello","0.1.0"},
+         {erts,"17.0.5"},
+         [{kernel,"11.0.3",permanent},
+          {stdlib,"8.0.3",permanent},
+          {elixir,"1.20.4",permanent},
+          {sasl,"4.4",permanent},
+          {hello,"0.1.0",permanent},
+          {iex,"1.20.4",none},
+          {compiler,"10.0.3",permanent},
+          {logger,"1.20.4",permanent}]}.
+$ cat /tmp/inspect/releases/0.1.0/sys.config
+%% coding: utf-8
+%% RUNTIME_CONFIG=false
+[].
 ```
+
+(Real output from `mix release` on Elixir 1.20.4 / OTP 29. Two things an
+Erlang reader should notice: `elixir` appears in the `.rel` manifest, which
+is how the boot script knows to start the Elixir application; and
+`sys.config` is literally `[]` until your `runtime.exs` puts something in it —
+the `RUNTIME_CONFIG=false` marker is how Mix distinguishes "no runtime config"
+from "runtime config that happened to be empty.")
 
 The `.rel` file is the manifest you knew from `systools`: every
 application, its version, its load type. During assembly Mix feeds it
@@ -441,20 +516,31 @@ The `bin/hello` script is a front-end over `release_handler` and plain
 | Command | What happens | Erlang equivalent |
 |---------|--------------|-------------------|
 | `bin/hello start` | boot in foreground | `erl -boot start` |
-| `bin/hello console` | boot + interactive shell attached | `-remsh` to self |
+| `bin/hello start_iex` | boot in foreground with IEx attached | `-remsh` to self |
 | `bin/hello daemon` | background boot via `run_erl`, logs to `tmp/log/` | `run_erl` |
 | `bin/hello daemon_iex` | daemon + IEx prompt on the tty | — |
 | `bin/hello stop` | graceful shutdown | `init:stop()` |
 | `bin/hello restart` | stop + start in one call | `init:restart()` |
-| `bin/hello rpc "Expr"` | evaluate expression on the running node | `erl -remsh` + call |
-| `bin/hello ping` | check whether the node is up (`pong` / `pang`) | `net_adm:ping(Node)` |
+| `bin/hello rpc "EXPR"` | evaluate an expression on the running node | `erl -remsh` + call |
 | `bin/hello remote` | full remote IEx shell into the node | `erl -remsh node` |
-| `bin/hello eval "Expr"` | boot a *throwaway* VM (no apps started), evaluate, exit | `erl -eval` |
+| `bin/hello eval "EXPR"` | boot a *throwaway* VM (no apps started), evaluate, exit | `erl -eval` |
 | `bin/hello pid` | print the running node's OS PID | `cat pipe/$FP` |
 | `bin/hello version` | print release name/version about to boot | — |
 
+That list is the complete set, printed by `bin/hello` with no arguments — the
+one command worth typing first. Note what is *absent*: there is no `ping`
+(that was Distillery's, and `:net_adm.ping/1` from `rpc` is the equivalent) and
+no `console`; the interactive-shell commands are `start_iex` (boots a fresh
+node) and `remote` (attaches to one already running).
+
 There is deliberately **no `upgrade` command** — hot upgrades need your
 `.appup` knowledge (§9.8), so Mix leaves driving `release_handler` to you.
+
+`MIX_ENV` is *not* implied by the task. A bare `mix release` builds
+`_build/dev/rel/...`; only `MIX_ENV=prod mix release` produces the prod tree.
+Write the prefix every time — this is the single most common reason a release
+behaves differently than expected, because dev and prod compile different
+`config/*.exs` files and different dependency sets.
 
 Environment variables steer behavior without editing files:
 
@@ -464,7 +550,15 @@ RELEASE_DISTRIBUTION=name          # longnames — required across hosts / for I
 RELEASE_NODE=myapp@host1           # node identity when DISTRIBUTION=name
 RELEASE_COOKIE=secret-from-vault   # overrides releases/COOKIE
 RELEASE_TMP=/mnt/ramdisk           # where pipes/logs/tmp go
+RELEASE_MODE=interactive           # see §9.6's embedded-vs-interactive note
 ```
+
+All of these are read by `bin/hello` itself, not by your application — the
+control script is a readable shell file, so `grep RELEASE_ bin/hello` is a
+legitimate debugging move. `RELEASE_COOKIE` is worth internalizing: line 29 of
+the script is `RELEASE_COOKIE="${RELEASE_COOKIE:-"$(cat "$RELEASE_ROOT/releases/COOKIE")"}"`,
+so the generated cookie file is a *default*, and setting the env var is how you
+supply a real secret instead.
 
 Boot sequence, end to end:
 
@@ -483,7 +577,12 @@ Two operational habits from day one:
 ```bash
 # Inspect a live daemon without attaching:
 bin/hello rpc "Hello.Repo.aggregate(Hello.Accounts.User, :count)"
-bin/hello rpc ":observer.start()"        # opens Observer locally, pointed at prod
+
+# Observer is a GUI: :observer.start() run via rpc opens it on the *server*,
+# which on a headless host has no display. Instead, run observer locally and
+# point it at the remote node:
+#   bin/hello remote   # then, in that shell:
+#   :observer.start()   # or start observer on your workstation and Node.connect/1
 
 # The eval variant boots a THROWAWAY node — safe for migrations/cron:
 bin/hello eval "Hello.Release.migrate()"
@@ -543,16 +642,21 @@ ssh host '/srv/hello/bin/hello daemon'
 
 ```dockerfile
 # ---- build stage ----
-FROM hexpm/elixir:1.20.2-erlang-28.0-debian-bookworm-20250520 AS build
+# Pin a digest in production; the floating tag is fine for a guide.
+FROM hexpm/elixir:1.20-erlang-28-debian-bookworm-slim AS build
 RUN apt-get update -y && apt-get install -y build-essential git && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY mix.exs mix.lock ./
 RUN mix local.rebar --force && mix local.hex --force
-RUN mix deps.get
+RUN MIX_ENV=prod mix deps.get
 COPY config config
+# deps.compile is here for layer caching, not because mix release needs it —
+# mix release compiles the whole project anyway. The MIX_ENV prefix on every
+# step is the point: deps.fetched/compiled per-env, and the deps.compile layer
+# only invalidates when mix.lock or a dep's source changes.
 RUN MIX_ENV=prod mix deps.compile
 COPY lib lib
-RUN MIX_ENV=prod mix compile && MIX_ENV=prod mix release
+RUN MIX_ENV=prod mix release
 
 # ---- runtime stage: no Elixir, no Hex, no build tools ----
 FROM debian:bookworm-slim
@@ -613,7 +717,7 @@ only you know how your processes should migrate state.
 |-------|------|-----------------|
 | `.appup` file | per-app instructions: which modules to load, which processes to restart, which callback migrates state | **you write it** |
 | `relup` script | ordered, global instruction list across all apps | `systools:make_relup` derives it from the two `.rel` + `.appup` files |
-| `bin/app upgrade` | drives `release_handler` on the target | Mix generates |
+| upgrade driver | drives `release_handler` on the target | **you do** — there is no `bin/app upgrade`; see below |
 | state migration | `code_change/3` callbacks, or supervised child restarts | **you write it** |
 
 ### Walkthrough: `hello` 0.1.0 → 0.2.0, live
@@ -635,21 +739,36 @@ cp _build/prod/hello-0.1.0.tar.gz /tmp/v1.tar.gz
 %% priv/appups/hello.appup — instructions for upgrading hello itself
 {"0.2.0",
   [{"0.1.0",
-    %% high-level instructions; systools expands them into the low-level
-    %% load_object_code/load/purge dance you would otherwise hand-write
-    [ {load_module, 'Elixir.Hello.Counter', brutal_purge},
-      {update, {'Elixir.Hello.Counter', {advanced, []}}, brutal_purge} ]}],
+    %% High-level instructions. Valid forms are:
+    %%   {load_module, Mod}
+    %%   {load_module, Mod, DepMods}
+    %%   {load_module, Mod, PrePurge, PostPurge, DepMods}   %% 5-tuple
+    %%   {update, Mod, ModType}          ModType = soft | {advanced, Extra}
+    %%   {update, Mod, ModType, Timeout}
+    %%   {update, Mod, supervisor, ...}
+    %%   {apply, {M,F,A}, PrePurge, PostPurge, DepMods}
+    %% Note there is no 3-tuple {load_module, Mod, Purge}: the third slot is
+    %% a dependency-module *list*, and purge strategies only appear in the
+    %% 5-tuple form.
+    [ {load_module, 'Elixir.Hello.Counter'},
+      {update, 'Elixir.Hello.Counter', {advanced, []}} ]}],
   [{"0.1.0", []}]   %% downgrade: no special instructions — modules are
                     %% loaded/purged in reverse; state migrations rarely
                     %% reverse cleanly, so decide explicitly
 }.
 ```
 
+To purge aggressively, use the 5-tuple explicitly:
+
+```erlang
+{load_module, 'Elixir.Hello.Counter', brutal_purge, brutal_purge, []}
+```
+
 What those instructions mean:
 
-- `{load_module, Mod, Purge}` — load the new code for a module whose
+- `{load_module, Mod}` — load the new code for a module whose
   signatures did not change
-- `{update, {Mod, {advanced, Extra}}, Purge}` — load new code **and** tell
+- `{update, Mod, {advanced, Extra}}` — load new code **and** tell
   every process running `Mod` as a behaviour to call its
   `Mod:code_change(OldVsn, State, Extra)` callback — your state migration hook
 - `soft_purge` waits until no process still runs the old code;
@@ -692,15 +811,20 @@ tar xzf /tmp/v1.tar.gz -C hello/0.1.0
 tar xzf <repo>/_build/prod/hello-0.2.0.tar.gz -C hello/0.2.0
 
 erl -noshell -eval '
-  systools:make_relup("hello", ["0.1.0"], [],
+  systools:make_relup("hello-0.2.0", ["hello-0.1.0"], [],
     [{path, ["hello/0.2.0/releases/0.2.0",
              "hello/0.1.0/releases/0.1.0",
              "hello/0.2.0/lib/*/ebin",
              "hello/0.1.0/lib/*/ebin"]}]),
   halt().'
-# → writes ./relup
+# → writes ./hello-0.2.0.relup
+#
+# Name gotcha: Name and UpFrom are *release file basenames*, not versions.
+# systools looks for <Name>.rel; for a Mix release those are
+# hello-0.2.0.rel and hello-0.1.0.rel under releases/<vsn>/. Adjust to your
+# own releases/*/*.rel layout.
 
-cp relup hello/0.2.0/releases/0.2.0/relup
+cp hello-0.2.0.relup hello/0.2.0/releases/0.2.0/relup
 (cd hello/0.2.0 && tar czf /tmp/hello-0.2.0-upgrade.tar.gz .)
 ```
 
@@ -711,9 +835,11 @@ cp relup hello/0.2.0/releases/0.2.0/relup
 cp /tmp/hello-0.2.0-upgrade.tar.gz \
    _build/prod/rel/hello/releases/hello_0.2.0.tar.gz   # where release_handler looks
 
-bin/hello rpc ':ok = elem(:release_handler.unpack_release("hello_0.2.0"), 0)'
-bin/hello rpc '{:ok, _old_vsn, _} = :release_handler.install_release("0.2.0")'
-bin/hello rpc ':ok = :release_handler.make_permanent("0.2.0")'
+# Erlang's release_handler wants charlists (string()), not Elixir binaries —
+# the ~c sigil keeps it a list. Plain "..." here is a badarg.
+bin/hello rpc ':ok = elem(:release_handler.unpack_release(~c"hello_0.2.0"), 0)'
+bin/hello rpc '{:ok, _old_vsn, _} = :release_handler.install_release(~c"0.2.0")'
+bin/hello rpc ':ok = :release_handler.make_permanent(~c"0.2.0")'
 
 bin/hello rpc "Hello.Counter.value()"    # new code answering on the SAME node
 ```
@@ -732,9 +858,9 @@ flowchart LR
     CHANGE["What changed between versions?"] --> M1["Module body only,<br/>same signatures"]
     CHANGE --> M2["Process state shape<br/>changed"]
     CHANGE --> M3["Supervision structure,<br/>deps, or boot changed"]
-    M1 --> W1["{load_module, M, soft_purge}<br/>zero downtime"]
-    M2 --> W2["{update, {M, {advanced, X}}, ...}<br/>code_change/3 runs"]
-    M3 --> W3["{restart, ...} instructions<br/>or restart_new_emulator"]
+    M1 --> W1["{load_module, M}<br/>zero downtime"]
+    M2 --> W2["{update, M, {advanced, X}}<br/>code_change/3 runs"]
+    M3 --> W3["{update, M, supervisor}<br/>{restart_application, App}<br/>or restart_new_emulator"]
 ```
 
 - Most teams today ship immutable images and restart. Hot upgrades remain
@@ -787,11 +913,17 @@ practice:
 
 | Instruction | Effect | Typical trigger |
 |-------------|--------|-----------------|
-| `{load_module, M, P}` | swap body, no callbacks | pure functions changed |
-| `{update, {M, {advanced, X}}, P}` | swap; `code_change/3` runs | state shape changed |
-| `{restart, [M]}` | supervisor restarts processes started by M | new config needed |
-| `{apply, {M, F, A}}` | call `M:F(A)` at that point | ETS migration, cleanup |
+| `{load_module, M}` | swap body, no callbacks | pure functions changed |
+| `{load_module, M, PrePurge, PostPurge, DepMods}` | swap with explicit purge + dependents | as above, needs stragglers killed |
+| `{update, M, {advanced, X}}` | swap; `code_change/3` runs | state shape changed |
+| `{update, M, supervisor}` | swap; supervisor children restarted | child specs changed |
+| `{restart_application, App}` | restart a whole OTP application | app-level config changed |
+| `{apply, {M, F, A}, PrePurge, PostPurge, DepMods}` | call `M:F(A)` at that point | ETS migration, cleanup |
 | `restart_new_emulator` | reboot under the new ERTS | NIF ABI changed |
+
+Note there is no `{restart, [M]}` high-level instruction. Restarting a module's
+processes is expressed as `{update, M, supervisor}`, and restarting a whole
+application as `{restart_application, App}`.
 
 Downgrade entries mirror upgrades; if you provide none, `make_relup`
 derives the reverse from symmetric instructions automatically — but state

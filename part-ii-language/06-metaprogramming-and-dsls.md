@@ -5,6 +5,15 @@ party trick — it is the infrastructure the ecosystem is built on. It explains
 why Phoenix routes, Ecto queries, and Nx kernels all *feel* like native
 language constructs.
 
+> **From Erlang you know:** you have already written the crude version of
+> this — a `parse_transform`, or `-compile(export_all)` plus manual code
+> generation. Three differences make macros a daily tool rather than a
+> legend: they are **hygienic** (no variable capture surprises), they are
+> **scoped** (expansion happens at a call site, not to a whole module), and
+> they are **ordinary functions** you can unit-test. Same underlying idea —
+> code that runs at compile time and emits code — with the sharp edges
+> filed off.
+
 ## 6.1 What Compilers Actually Do With Your Code
 
 Before macros, fix the compilation picture:
@@ -25,9 +34,10 @@ macros live.
 
 ## 6.2 A Minimal Macro
 
-Two cells (paste in Livebook or IEx):
+Two cells (paste in Livebook or IEx). Keep them separate — see the note
+after cell 2.
 
-**Cell 1 — define:**
+**Cell 1 — define (evaluate on its own):**
 
 ```elixir
 defmodule Greeting do
@@ -49,7 +59,7 @@ defmodule Greeting do
 end
 ```
 
-**Cell 2 — use it:**
+**Cell 2 — use it (a separate cell, after cell 1 has been evaluated):**
 
 ```elixir
 defmodule Hello do
@@ -62,6 +72,12 @@ IO.puts Hello.hello("Erlang")
 IO.puts Hello.my_fun()
 ```
 
+> Do not paste definition and use into one cell, or into one `.exs` file.
+> It fails with `module Greeting is not loaded but was defined`, because
+> `use` expands to `require Greeting; Greeting.__using__(opts)` — a remote
+> call that needs the module already compiled. Every `require`/`use` example
+> in this chapter assumes this, as does every library you try first.
+
 Reading guide:
 
 - `quote do ... end` returns the AST of its body instead of executing it.
@@ -71,6 +87,20 @@ Reading guide:
 - `__using__/1` defines what `use Greeting` injects — imports, function
   definitions, behaviour declarations. This is the hook behind every
   `use Phoenix.LiveView`, `use Ecto.Schema`, `use GenServer`.
+- **`use` is exactly two things**: `use Foo` expands to
+  `require Foo; Foo.__using__(opts)`. Nothing more. The four callbacks a
+  library can hook are:
+
+  | Callback | Fires | Used by |
+  |----------|-------|---------|
+  | `__using__/1` | at `use Foo` | inject imports/defs/`@behaviour` |
+  | `__before_compile__/1` | after the module body, before compile | DSLs that collect clauses (§6.4) |
+  | `__after_compile__/2` | after compile, gets the bytecode | emit files, run codegen |
+  | `__on_definition__/6` | on every `def` in the using module | macro tracing, DSL registries |
+
+  Erlang has no equivalent for any of these; the closest is a parse
+  transform, the last section of this chapter, which is coarser and
+  unhygienic.
 
 ### Step by Step: What `quote` Returns
 
@@ -97,12 +127,17 @@ iex> quote do: x
 The classic first mistake is treating a macro argument as a *value*
 instead of splicing it:
 
+Evaluate the `defmodule` and the `require`/calls as **separate cells**, as in
+§6.2 — one cell for the module, one for the use:
+
 ```elixir
+# cell 1
 defmodule Hygiene do
   defmacro double_broken(x), do: quote(do: x * 2)   # fresh hygienic var
   defmacro double_fixed(x),  do: quote(do: unquote(x) * 2)
 end
 
+# cell 2
 require Hygiene
 
 Hygiene.double_broken(21)
@@ -114,6 +149,28 @@ Hygiene.double_fixed(21)
 
 Hygiene renamed `x` inside `quote`, so the broken version references a
 variable nobody bound; splicing the argument's AST fixes it.
+
+The actual compiler output for the broken version is worth reading once,
+because it names the variable's *context* — which is the mechanism made
+visible:
+
+```text
+warning: variable "x" is unused (if the variable is not meant to be used,
+prefix it with an underscore)
+  │
+2 │   defmacro double_broken(x), do: quote(do: x * 2)
+  │                         ~
+
+error: undefined variable "x" (context Hygiene)
+  │
+2 │ Hygiene.double_broken(21)
+  │ ^^^^^^^^^^^^^^^^^^^^^
+```
+
+`(context Hygiene)` is the whole of hygiene in three words: the `x` inside your
+`quote` is *not* the `x` bound as the macro's parameter — it is a fresh
+variable in the macro's own context. `unquote(x)` is what splices the
+caller's actual AST in place of it.
 
 When a macro must assign one of the *caller's* variables, `var!/1`
 deliberately breaks hygiene:
@@ -293,6 +350,9 @@ queries fail early, not at runtime.
 
 ### Ash — declarative domain resources
 
+Verified against `ash ~> 3.0`; the DSL shifts between minor versions, so check
+the installed version's docs before copying.
+
 ```elixir
 defmodule MyApp.Accounts.User2 do
   use Ash.Resource,
@@ -315,11 +375,14 @@ defmodule MyApp.Accounts.User2 do
   end
 
   code_interface do
+    # `define :register` generates a function named after the action; pass
+    # `action: :register` explicitly when they differ.
     define :register, args: [:name, :email]
   end
 end
 
-# Usage: MyApp.Accounts.register!("Alice", "alice@example.com")
+# Usage (the code_interface puts it on the resource, not the domain):
+# MyApp.Accounts.User2.register!("Alice", "alice@example.com")
 ```
 
 ### Nx — numerical definitions (preview of Part IV)
@@ -452,8 +515,38 @@ Rules of thumb:
 1. **Write macros last.** Most needs are solved by functions + behaviours.
 2. **Read macros first.** When a library "feels magical," find its
    `defmacro __using__` — magic is always a finite list of injections.
-3. Macros expand at compile time: stack traces point at generated code unless
-   the library maintains locations. Inspect any expansion live:
+3. Macros expand at compile time, so stack traces point at the generated code
+   unless the generator preserves locations. Keeping locations is a
+   one-flag decision inside your `quote`:
+
+```elixir
+quote location: :keep do
+  def unquote(name)(unquote_splicing(args)) do
+    unquote(body)
+  end
+end
+```
+
+   Verified on 1.20.4. A `__using__/1` generating `boom/0` that raises,
+   with a caller in a third module:
+
+   ```text
+   no keep:      {Loc2.Plain, :boom, 0, [file: ~c"lib/m.ex", line: 24]}
+   location: :keep:  {Loc2.Keep, :boom, 0, [file: ~c"lib/m.ex", line: 8]}
+   ```
+
+   Line 24 is the `use Loc2.M` call; line 8 is `raise("kaboom")` *inside the
+   macro's quote*. So the precise statement is: without `:keep`, every
+   generated definition is attributed to the `use` line that instantiated
+   it — one line for all of them, which is useless when the macro emits ten
+   functions. With `:keep`, each generated definition keeps the line inside
+   your quote where its body was written.
+
+   Note it does **not** point at the caller of `boom/0` — no quoting flag
+   does that. What `:keep` buys is a stack trace that points into your
+   macro's source rather than collapsing onto one `use` line.
+
+   Inspect any expansion live:
 
 ```elixir
 iex> Macro.expand_once(quote(do: if(true, do: 1)), __ENV__)
@@ -484,6 +577,10 @@ deferred evaluation, no injected definitions. Functions compose with `&`
 captures and appear intact in stack traces:
 
 ```elixir
+defmodule Math do
+  def square(x), do: x * x
+end
+
 Enum.map([1, 2, 3], &Math.square/1)   #=> [1, 4, 9]
 ```
 
@@ -532,9 +629,15 @@ Elixir libraries grow syntax callers opt into line by line.
   building your own DSL the way Ash/Ecto do
 - [`Macro` module](https://hexdocs.pm/elixir/Macro.html) — `expand_once`,
   `to_string`, traversal helpers; your debugging toolkit
+- [Erlang Efficiency Guide: the compiler](https://www.erlang.org/doc/system/compilation.html)
+  — the parse-transform and compile-time story from the Erlang side, useful for
+  reading a macro-heavy Erlang dependency you inherited
 - *Metaprogramming Elixir* (Chris McCord) — short, classic, still relevant
 - Exercise: run `Macro.expand_once(quote(do: x = 1 && 2), __ENV__)` and read
   the generated case tree — demystify one "magic" construct today
+- Exercise: reproduce the `location: :keep` experiment in §6.4 — a `__using__/1`
+  that emits `boom/0` raising an error, with and without `:keep`, and compare
+  the `file:line` in each stacktrace
 
 ## Checkpoint
 
@@ -542,8 +645,10 @@ Elixir libraries grow syntax callers opt into line by line.
 2. What does `use Something` typically inject?
 3. How does Ecto validate queries early?
 4. What is the shape of an AST node for `1 + 2`?
-5. Which two special forms handle macro hygiene?
+5. Which two `Kernel` macros let you opt out of hygiene?
 6. Why does `bind_quoted` exist, and what does it disable inside its quote?
+7. What does `location: :keep` actually change in a stacktrace — and what
+   does it *not* fix?
 
 <details><summary>Answers</summary>
 
@@ -554,11 +659,19 @@ Elixir libraries grow syntax callers opt into line by line.
    against the adapter, so structural errors surface before execution.
 4. A 3-tuple `{:+, metadata, [1, 2]}` — operator, metadata, arguments.
 5. `var!/1` (escape a variable binding) and `alias!/1` (resolve an alias at
-   the expansion site).
+   the expansion site). Both are ordinary `Kernel` macros — they are *not* in
+   `Kernel.SpecialForms`, which holds only the irreducible language core
+   (`defmodule`, `def`, `case`, `=`, `<<>>`, `quote`, ...).
 6. It evaluates the argument once at expansion time and injects the result —
    avoiding double evaluation when the same AST is spliced more than once.
-   Inside a `bind_quoted` block, bare `unquote` is disabled (opt back in
-   with `unquote: true`).
+   Inside a `bind_quoted` block, bare `unquote` is disabled (opt back in with
+   `unquote: true`).
+7. Without it, every definition your macro generates is attributed to the
+   `use` line that instantiated it — one line for all of them. With it, each
+   generated definition keeps its own line inside your `quote`, so a macro
+   emitting ten functions gives ten distinct stacktrace lines instead of ten
+   identical ones. What it does *not* do is point at the caller of the
+   generated function; no quoting flag does that.
 </details>
 
 **Next:** [Chapter 7 — Gradual Typing](07-gradual-typing.md)

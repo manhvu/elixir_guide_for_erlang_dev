@@ -5,6 +5,14 @@ documentation (ExDoc), formatting, and releases, all built in. This chapter
 gets you productive in one sitting; Chapter 09 goes deep on releases and
 running OTP apps.
 
+> **From Erlang you know:** the rebar3 → Mix mapping is nearly one-to-one, and
+> the mental model transfers — `project/0` ≈ `rebar.config`, `aliases` ≈
+> provider hooks, `lib/mix/tasks/` ≈ plugins, `_build/<env>` ≈ rebar3's profile
+> directories. Two things are genuinely new: **Hex** (a package registry, so
+> `rebar3`'s "fetch from git or nothing" is over), and **tasks as first-class
+> modules** you can read. That second one is why Elixir tooling is legible in
+> a way `~/.config/rebar3/rebar.config` rarely is.
+
 ## 3.1 Command Map
 
 | Task | rebar3 | Mix |
@@ -39,7 +47,7 @@ Layout comparison:
 hello/
 ├── lib/                    ← like Erlang src/, but the app entry lives here too
 │   ├── hello/
-│   │   └── application.ex  ← the {ok, Applications} of .app.src, as a module
+│   │   └── application.ex  ← the {mod, {Mod, []}} + {applications, [...]} of .app.src, as a module
 │   └── hello.ex            ← a default module
 ├── test/                   ← ExUnit tests (.exs)
 │   └── hello_test.exs
@@ -68,6 +76,28 @@ defmodule Hello.Application do
   end
 end
 ```
+
+The `.app` file is **generated**, not written by you. After `mix compile`,
+`_build/dev/lib/hello/ebin/hello.app` contains:
+
+```erlang
+{application,hello,[
+  {modules,['Elixir.Hello']},
+  {optional_applications,[]},
+  {applications,[kernel,stdlib,elixir,logger]},
+  {description,"hello"},
+  {registered,[]},
+  {vsn,"0.1.0"},
+  {mod,{'Elixir.Hello.Application',[]}}
+]}.
+```
+
+Two observations for an Erlang reader. First, same keys and semantics as the
+`.app.src` you hand-wrote — `{mod, ...}` is present only because
+`mix.exs` declared it. Second, `applications` is *computed*: it lists `elixir`
+because every Elixir app depends on it, plus whatever `extra_applications` and
+your deps contribute. There is no `src/` directory, and no `.app.src` to keep
+in sync. Ch 08 §8.1 walks the rest of the build tree.
 
 That generates exactly this supervision tree:
 
@@ -167,6 +197,29 @@ in `.formatter.exs`:
 Enforce in CI with `mix format --check-formatted` — nonzero exit on drift,
 no plugin required.
 
+One migration tool worth knowing on day one, because it rewrites files rather
+than complaining:
+
+```bash
+mix format --migrate
+```
+
+Verified on a file containing `def a, do: 'charlist'`:
+
+```elixir
+# before
+def a, do: 'charlist'
+# after
+def a, do: ~c"charlist"
+```
+
+That is what converts deprecated charlist literals (`'…'` → `~c"…"`) and
+`unless` expressions in bulk — see Ch 02 §2.7 on the 1.17+ charlist
+deprecation. It
+changes the AST, so the docs' own advice applies: run it in its own commit
+and review the diff before committing, especially in a macro-heavy project
+(`--migrate` needs an `.formatter.exs` with `:inputs` to know what to touch).
+
 ### Docs Flow Straight to hexdocs
 
 Write `@moduledoc` / `@doc` (persisted into `.beam` documentation chunks —
@@ -244,7 +297,9 @@ end
 ```
 
 Now `mix check` runs the whole gate — the provider-chain feel of rebar3
-hooks, minus the configuration ceremony. Half two, **custom tasks**: drop a
+hooks, minus the configuration ceremony. It does require the `credo` dep from
+step 1 above; without it the `credo` task is simply not defined. Half two,
+**custom tasks**: drop a
 module under `lib/mix/tasks/` whose name descends from `Mix.Tasks`:
 
 ```elixir
@@ -305,7 +360,34 @@ Run it:
 mix test                     # all
 mix test path/to/file.exs    # one file
 mix test --trace             # no timeouts, sequential (debug async issues)
+mix test --failed            # re-run only what last failed
+mix test --cover             # built-in line coverage summary
 ```
+
+Two more that close loops Chapter 01 opened:
+
+- **Doctests.** Every `iex>` block in a `@doc`/`@moduledoc` becomes a real
+  test — but only if you ask for it, once per module:
+
+  ```elixir
+  defmodule Hello.MathTest do
+    use ExUnit.Case, async: true
+    doctest Hello.Math     # runs every example in Hello.Math's docs
+  end
+  ```
+
+  If a documented example is wrong, `mix test` says so. That is the entire
+  mechanism behind "docs are executable" — and the reason the examples in
+  this book carry `iex>` prompts.
+
+- **xref / dialyzer.** Your rebar3 instincts carry over with different names:
+
+  | rebar3 | Mix |
+  |--------|-----|
+  | `rebar3 xref` | `mix xref graph --format dot` / `mix xref callers\|callees` |
+  | `rebar3 dialyzer` | `mix dialyzer` (via `dialyxir`), plus Elixir's own gradual types (Ch 07) |
+  | `rebar3 eunit` | `mix test` |
+  | `rebar3 ct` | `mix test` + `start_supervised!/1` (Common Test's process scenarios) |
 
 ## 3.4 Releases
 
@@ -333,6 +415,27 @@ Interop is zero-friction — every Erlang library is available immediately:
 :gen_server.start_link(:my_mod, arg, [])   # Erlang modules are lowercase atoms
 {:ok, pid} = :file.open("data.txt")
 ```
+
+Erlang libraries are ordinary Mix dependencies — same registry, different
+spelling of the source:
+
+```elixir
+def deps do
+  [
+    # a Hex package that happens to be written in Erlang
+    {:cowboy, "~> 2.10"},           # called as :cowboy.start_clear/3
+    # an Erlang library straight from git
+    {:my_erl_lib, git: "https://github.com/org/lib.git", tag: "v1.0.0"},
+    # a sibling checkout in your working tree
+    {:local_lib, path: "../local_lib", override: true}
+  ]
+end
+```
+
+Mix compiles Erlang sources in the dependency just as it compiles Elixir
+ones, so you get `.beam` files and a working `.app` file with no extra setup.
+The one thing to know is that the application starts under an Erlang-style
+atom: `:cowboy`, `:my_erl_lib` — not `Cowboy`, `MyErlLib`.
 
 Any existing Erlang application can be added as a dependency and used
 directly — no wrapper needed until you want an idiomatic Elixir API over it.
@@ -383,6 +486,11 @@ set and can be released individually or as one combined release.
   `capture_log`, and the full assertion library
 - [Hex packages](https://hex.pm/) — browse by "downloads" to find the
   battle-tested library for any job
+- [`mix format` task](https://hexdocs.pm/mix/Mix.Tasks.Format.html) — the
+  full option list, including `--migrate` and `--check-formatted`
+- [Erlang/OTP Design Principles](https://www.erlang.org/doc/system/design_principles.html)
+  — the release-handling and application-controller rules that
+  `application.ex` implements for you
 - Exercise idea: recreate your favorite rebar3 plugin's functionality as a
   custom Mix task (§9.3 of Ch 09 shows how)
 

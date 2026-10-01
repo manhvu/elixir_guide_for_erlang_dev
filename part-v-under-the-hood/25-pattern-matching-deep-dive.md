@@ -111,11 +111,31 @@ flowchart TD
 Rules worth internalizing because they explain otherwise-surprising errors:
 
 - **Shape must agree exactly.** Tuples encode arity: `{_, _, _}` matches
-  only 3-tuples. Lists decompose head/tail; improper tails fail `[a | b]`
-  matches `[1, 2]` with `b = []` but not `<<1>>`.
+  only 3-tuples. Lists decompose head/tail, with the tail holding *the
+  remainder*:
+
+  ```elixir
+  [a | b] = [1, 2]   #=> a = 1, b = [2]
+  [a | b] = [1]      #=> a = 1, b = []
+  match?([_ | _], <<1>>)   #=> false — a binary is not a list
+  ```
+
 - **Repeated variables must agree within one pattern.** `%{a: v, b: v}`
-  matches `%{a: 10, b: 10}` and fails on `%{a: 10, b: 11}` — repetition is
-  an implicit equality constraint.
+  matches `%{a: 10, b: 10}` and raises `MatchError` on `%{a: 10, b: 11}` —
+  repetition *is* an implicit equality constraint, because the second `v`
+  is a match against the first's binding.
+
+  Note the consequence: you cannot write the pinned form in the same
+  pattern, because `^v` is only legal once `v` is already bound —
+
+  ```elixir
+  v = 10
+  %{a: ^v, b: x} = %{a: 10, b: 11}   # legal: ^v compares against v
+  # %{a: v2, b: ^v2} = ...           # CompileError: undefined variable ^v2
+  ```
+
+  Inside one pattern, repetition *is* the comparison. Across patterns, you
+  pin. That is the whole pin story (Ch 02 §2.7.5).
 - **Map patterns are subset matches** (next section), tuples are exact-shape
   matches. Choosing between them is a design decision about strictness.
 - Failure raises immediately — `MatchError` for `=`, `CaseClauseError` for
@@ -134,7 +154,7 @@ nesting:
 | function heads | the default dispatch style; clauses tried top-down |
 | anonymous `fn` heads | same, inline: `fn :ok -> true; _ -> false end` |
 | `case` | one term, many patterns; must handle what can arrive |
-| `receive` | mailbox scan per clause (25.2's receive-mark pairs with this) |
+| `receive` | mailbox scan per clause (§22.2's receive-mark pairs with this) |
 | `with` `<-` | non-matching value *falls through* as the result |
 | `for` generators | non-matching elements are silently **filtered** |
 | `%Module{}` in args | struct-kind check plus field extraction |
@@ -173,7 +193,7 @@ warning: this clause for f/1 cannot match because a previous clause
 ```
 
 The compiler reorders nothing you wrote; it only refuses to compile dead
-clauses and builds efficient decision trees underneath (28.6). Put specific
+clauses and builds efficient decision trees underneath (25.6). Put specific
 clauses first, guards to narrow them, and the catch-all last.
 
 ### Defaults + multiple clauses = explicit header
@@ -283,6 +303,33 @@ packet = <<11, "hello world">>
 #=> len = 11, body = "hello world"
 ```
 
+**Sizes must be pinned in patterns.** This is the Elixir 1.20 rule that
+catches everyone writing a parser, and it applies whenever the size comes
+from a variable bound *outside* the pattern:
+
+```elixir
+bin = <<1, 2, 3, 4, 5>>
+n = 3
+
+<<a::size(n), _::binary>> = bin
+#   ~~~~ warning: "the variable n is accessed inside size(...) but it was
+#                 defined outside of the match. You must precede it with
+#                 the pin operator"
+# then MatchError — the compiler treated `n` as a fresh pattern variable
+
+<<a::size(^n), _::binary>> = bin    # correct
+```
+
+In **construction** the bare variable is fine — `<<9::size(n), 0::3>>` builds
+correctly, because there is nothing to compare against. The asymmetry is
+patterns-compare, construction-compute.
+
+Combined with the tail rules below, `<<a::size(^n), rest::binary>>` only
+matches when `bit_size(bin) - n` is a multiple of 8. Verified:
+`n = 8` matches; `n = 3` does not. If the length prefix is in *bits*, either
+divide it by 8 yourself or use `rest::bits`. This is the exact hazard that
+used to show up as a mysterious `MatchError` in hand-rolled parsers.
+
 **UTF segments decode during matching:**
 
 ```elixir
@@ -330,14 +377,14 @@ What the compiler actually builds from your patterns:
   index arithmetic.
 - **Map patterns lower to keyed lookups**, not iteration: no scanning of
   entries you did not name.
-- **`receive` pairs selective scan with unique refs** (25.2): the compiler's
+- **`receive` pairs selective scan with unique refs** (22.2): the compiler's
   receive-mark optimization exists precisely because function/case-style
   pattern matching runs over the mailbox too.
 
 > **From Erlang you know:** all of the above machinery is shared — your
 > `erl` intuition about clause grouping, binary instructions, and sub-binary
 > economics applies unchanged. Only the surface syntax differs, plus the
-> pin operator from 28.1.
+> pin operator from Ch 02.
 
 ## 25.7 A Workflow, Not Just Syntax
 
@@ -403,6 +450,9 @@ writing the navigation code to reach inside. The habit that compounds:
    `MatchError` comes from a bare `=`/struct-match failing. Same family of
    shape failures, different stage — which tells you where to look.
 </details>
+
+**Next:** [Chapter 26 — OTP Wisdom](26-otp-wisdom.md) — the last Part V
+chapter: the judgement the mechanics imply.
 
 *[Back to table of contents](../README.md)*
 

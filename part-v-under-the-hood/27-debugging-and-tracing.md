@@ -80,8 +80,19 @@ pry; other processes keep running — isolation you already trust.
 `IEx.break!/2` sets a breakpoint on any compiled module, no code change:
 
 ```elixir
-IEx.break!(&MyApp.Accounts.find_user/1, 3)
+IEx.break!(&MyApp.Accounts.find_user/1)        # stop once, on first call
+IEx.break!(&MyApp.Accounts.find_user/1, 3)     # stops: fire 3 times, not a line
+IEx.break!(MyApp.Accounts, :find_user, 1)      # module · function · arity
+IEx.break!(MyApp.Accounts, :find_user, 1, 3)   # …with 3 stops
 ```
+
+In the capture form the second argument is the number of **stops** — how
+many times the breakpoint fires, starting with the first call — not a line
+number. In the module form the third argument is the function's **arity**
+and the fourth is the stop count, so `{MyApp.Accounts, :find_user, 3}`
+targets `find_user/3`, not "the third call". Passing `3` hoping for line 3
+is a genuinely confusing way to lose an afternoon. For a line, use
+`IEx.break()` inside the function body.
 
 Once hit, you land in an IEx session with the arguments bound and can
 step line by line. Breakpoints have one limitation versus pry: no access
@@ -110,11 +121,11 @@ alias MyApp.Repo
 
 import Ecto.Query
 
-# one-off helper scripts for development
+# one-off helper scripts for development — call YOUR app's real functions
 defmodule FillData do
   def add_sample() do
-    Cache.add_room(:hello, "Hello room", nil)
-    Cache.add_room_members(:hello, ["user_1", "user_2", "user_3"], nil)
+    MyApp.Chat.create_room(%{name: "Hello room"})
+    MyApp.Chat.add_members("hello", ["user_1", "user_2", "user_3"])
   end
 end
 
@@ -162,11 +173,19 @@ Observer gives you: supervision tree walk, per-process state and mailbox
 length, ETS tables, memory breakdown, and the "trace" button that attaches
 live call traces to a chosen process.
 
-Also available without any GUI:
+Also available without any GUI — and on a container or K8s pod, where WX
+usually is not installed at all, these are what you actually reach for:
 
-- `runtime_info/0` in IEx — mini dashboard in the terminal
+- **`:observer_cli`** (Hex dependency) — a full supervision-tree browser in your
+  terminal: `:observer_cli.start()`. The real Observer, text-mode.
+- **`:etop`** — a `top`-style process list: `:etop.start()`. Mailbox
+  lengths and memory, sortable.
+- `runtime_info/0` in IEx — mini dashboard, no dependency
 - Phoenix LiveDashboard — the web version, already mounted in generated
   Phoenix apps (Ch 10.7's telemetry events feed it)
+
+Prefer these over "connect from a graphical node" when the target is a
+container: they need no second machine and no WX.
 
 ## 27.5 Tracing: `:sys.trace`, `:dbg`, and recon
 
@@ -211,13 +230,20 @@ standard for poking running nodes safely:
 ```elixir
 # add {:recon, "~> 2.5"} to deps, then in the shell:
 
-recon_trace({MyApp.Accounts, :_, :_}, 10)   # capped trace — auto-stops
-recon.proc_count(:memory, 10)               # top 10 processes by memory
-recon.proc_count(:message_queue_len, 10)    # the mailbox-backlog hunt
+:recon_trace.calls({MyApp.Accounts, :_, :_}, 10)   # capped trace — auto-stops
+:recon.proc_count(:memory, 10)                    # top 10 processes by memory
+:recon.proc_count(:message_queue_len, 10)         # the mailbox-backlog hunt
+:recon.info(Process.whereis(MyApp.Cache), :messages)
 ```
 
-`recon_trace/3` refuses unlimited traces by design — a guardrail `:dbg`
-does not give you.
+Note the module prefixes: recon is an Erlang library, so in Elixir it is
+`:recon` and `:recon_trace`. Bare `recon.proc_count(...)` raises
+`UndefinedFunctionError` — recon ships no delegating functions. The exception
+is `Extrace` (the Elixir wrapper, `{:extrace, "~> 0.3"}`), which does export
+`Extrace.calls/2,3` and lets you write the bare calls.
+
+`:recon_trace.calls/2,3` refuses unlimited traces by design — a guardrail
+`:dbg` does not give you.
 
 ### Telemetry and Logger (the framework layer)
 
@@ -248,14 +274,18 @@ Common failure modes and their probes:
 | Release ignores env vars | value baked into `config.exs`/`prod.exs` | move to `runtime.exs` |
 | Test passes, prod crashes | `test.exs` overrode the value | `Application.get_all_env(:my_app)` in both |
 | Value is `nil` in runtime.exs | env var not exported / wrong name | `System.get_env("MEDIA_PATH")` in iex on the target |
-| Library sees stale value | it read config at compile time | use `Application.compile_env/3` to make that explicit |
+| Library sees stale value | it read config at compile time | move the read to `runtime.exs`, then read with `Application.get_env/2` in `init/1` |
 
 The read-side functions tell you what the running node actually sees:
 
 ```elixir
 Application.get_env(:my_app, :media)        # value or nil — probe, don't fail
 Application.fetch_env!(:my_app, :media)     # value or raises — contract
-Application.compile_env(:my_app, :media)    # marks intent: read at compile time
+Application.compile_env(:my_app, :media)    # COMPILES the value in — do not
+                                           # use to fix a stale-value bug; it
+                                           # makes the freezing explicit, which
+                                           # is only useful when compile-time
+                                           # really is what you want
 Application.get_all_env(:my_app)            # everything the node believes
 
 Application.put_env(:my_app, :media, "/tmp/x")  # experiment in iex, no restart
@@ -271,9 +301,9 @@ When tracing says *where* but not *why*, escalate:
 
 | Tool | Use |
 |------|-----|
-| `mix profile.cprof` | call-count hot spots (cheap, safe) |
-| `mix profile.fprof` | full time profile incl. GC (slow, exhaustive) |
-| `mix profile.tprof` | time+memory with low overhead (Erlang/OTP 27+) |
+| `mix profile.tprof` | **start here** — time+memory, low overhead (OTP 27+) |
+| `mix profile.cprof` | call counts only; legacy, superseded by tprof |
+| `mix profile.fprof` | exhaustive trace profile incl. GC; very slow |
 | `:crashdump_viewer` | GUI over `erl_crash.dump` files |
 | microstate accounting (`:msacc`) | where runtime threads spend their time |
 | LTTng / DTrace / SystemTap | OS-level tracers, per `runtime_tools` docs |
@@ -297,7 +327,7 @@ When tracing says *where* but not *why*, escalate:
 
 1. Why is `IO.inspect/2` safe inside a pipeline while `io:format` is not?
 2. You need to trace all calls to `MyApp.Worker.handle_info` in production.
-   Why `recon_trace/3` rather than `:dbg.p(:all, [:c])`?
+   Why `:recon_trace.calls/3` rather than `:dbg.p(:all, [:c])`?
 3. A release ignores `MEDIA_PATH`. Give the two-minute diagnosis path.
 4. What can you reach in a pry session that breakpoints on compiled code
    cannot?
@@ -307,7 +337,7 @@ When tracing says *where* but not *why*, escalate:
 1. It *returns* its argument — a probe, not a statement. `io:format`
    returns `:ok`, so splicing it into a pipeline changes the value that
    flows on.
-2. `recon_trace/3` caps the number of trace messages and auto-stops —
+2. `:recon_trace.calls/2,3` caps the number of trace messages and auto-stops —
    an unbounded `:dbg.p/2` on a hot path can flood the tracer and degrade
    the node.
 3. Check where the value is read: `runtime.exs` (runs at boot, sees env
@@ -319,4 +349,5 @@ When tracing says *where* but not *why*, escalate:
    in the function's lexical scope; breakpoints bind arguments only.
 </details>
 
-**Next:** [Chapter 22 — Processes Deep Dive](22-processes-deep-dive.md)
+**Next:** [Chapter 28 — LLM Integration & Agents](../part-vi-practice/28-llm-integration-and-agents.md)
+— Part V is done; Ch 30 is the migration roadmap if you want practice first.

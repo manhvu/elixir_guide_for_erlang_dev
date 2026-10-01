@@ -1,7 +1,6 @@
 # Lab 6 — Bumblebee: Semantic Search for a Support Desk
 
-A companion to **Chapter 36 — Lab: Bumblebee Semantic Search**. The
-closing lab is the one closest to shipping: a semantic search engine over
+The closing lab is the one closest to shipping: a semantic search engine over
 a support-desk FAQ, built from three pre-trained Bumblebee models — an
 embedding model for retrieval, a cross-encoder for re-ranking, and a
 named-entity recognizer for routing. No training at all. This is the

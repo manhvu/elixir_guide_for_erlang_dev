@@ -27,7 +27,7 @@ It applies across every domain:
 
 | Domain | Elixir describes | Native runtime executes |
 |--------|------------------|--------------------------|
-| Web | Phoenix | BEAM concurrency itself |
+| Web | Phoenix, controllers, LiveView | the browser + BEAM schedulers |
 | Data | Ecto / Explorer queries | Database engines |
 | AI | Nx / Axon graphs | XLA / MLX / llama.cpp |
 | IoT | Nerves / AtomVM supervision | Linux kernel / MCU hardware |
@@ -50,14 +50,15 @@ question is always "what does the layer above do when this one dies?"
 
 ## 29.2 You Already Know This Pattern
 
-This is exactly how `gen_server` calls into a Port or NIF — generalized:
+This is exactly how `gen_server` calls into a Port or NIF — generalized.
+Read bottom-up (a request flows downward; a failure propagates upward):
 
 ```mermaid
 flowchart TD
-    SUP["Supervisor"] --> PROC["Processes<br/>GenServer · GenStage · LiveView"]
-    PROC --> MSG["Messages<br/>async · sync · PubSub"]
-    MSG --> EXT["External capability<br/>Port · NIF · HTTP · gRPC"]
-    EXT --> NAT["Native / specialized runtime"]
+    NAT["Native / specialized runtime"] --> EXT["External capability<br/>Port · NIF · HTTP · gRPC"]
+    EXT --> MSG["Messages<br/>async · sync · PubSub"]
+    MSG --> PROC["Processes<br/>GenServer · GenStage · LiveView"]
+    PROC --> SUP["Supervisor"]
 ```
 
 The BEAM doesn't need to become the GPU runtime, database engine, or device
@@ -96,8 +97,10 @@ Distributed systems → messaging + concurrency → real-time backend
 ### The Deployment Story, Honestly
 
 `mix release` emits a directory: ERTS bundled, `runtime.exs` for
-environment-driven config, `bin/<app> rpc` for a shell on the running
-node. You trade a single-file artifact for live introspection —
+environment-driven config, and two commands that matter here —
+`bin/<app> rpc 'EXPR'` evaluates **one expression** on the running node, while
+`bin/<app> remote` drops you into an interactive remote shell. (`bin/<app>
+rpc` alone is not "a shell"; that distinction costs an afternoon once.) You trade a single-file artifact for live introspection —
 attach to production, inspect any process, run a migration check without
 redeploying. Containers level most of the difference; pick per ops
 culture, not ideology.
@@ -109,6 +112,48 @@ The valuable career skill is not "I know Elixir." It is:
 
 Architecture · distributed systems · real-time · edge · AI integration —
 high-leverage systems engineering.
+
+### Four Things This Chapter Owes You
+
+The five-layer chain above is a claim about code. These are the claims about
+*deployment* an Erlang team inherits and Elixir does not change:
+
+**Distribution.** Nothing new, but nothing automatic either. Nodes cluster
+via `:pg` (a built-in) for process discovery, `Phoenix.PubSub` for
+message broadcast, and `:rpc`/`:erpc` for calls across the cluster.
+`libcluster` handles the gossip and the DNS-based discovery most fleets
+actually use:
+
+```elixir
+topologies = [
+  dns: [
+    strategy: Cluster.Strategy.DNSPoll,
+    config: [query: "my-app.example.com", node_basename: "my-app",
+             polling_interval: 5_000]
+  ]
+]
+
+children = [
+  {Cluster.Supervisor, [topologies, [name: MyApp.ClusterSupervisor]]},
+  {Phoenix.PubSub, name: MyApp.PubSub}
+]
+```
+
+**The hosting question.** Fly.io, Render, Railway, or a plain VPS with a
+`systemd` unit calling `bin/<app> daemon`. Ch 09 has the release mechanics;
+this is the operational wrapper.
+
+**Observability.** `Telemetry` events (Ch 10 §10.7, Ch 27 §27.5) →
+`Telemetry.Metrics` → LiveDashboard or Prometheus. This is the layer that
+makes "what does the layer above do when this one dies" answerable in
+production instead of in your head.
+
+**Rollback.** Immutable images plus a database migration that can go
+backwards — or, when it cannot, an expand/contract migration sequence. Ch 30's
+rollback-per-phase table is the same discipline at migration scale.
+
+None of this is Elixir-specific; that is the point. The runtime is the same
+one you already know, which means the operational playbook transfers too.
 
 ## Explore More
 

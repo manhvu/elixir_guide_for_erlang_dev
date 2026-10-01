@@ -1,7 +1,6 @@
 # Lab 4 — CNN on Fashion-MNIST: Garments at 28×28
 
-A companion to **Chapter 34 — Lab: CNN on Fashion-MNIST**. Chapter 19
-introduced convolutions; Chapter 21 served the result. This lab sits
+Chapter 19 introduced convolutions; Chapter 21 served the result. This lab sits
 between them and fills the operational gap: a **three-way data split**,
 **early stopping** on validation loss, and a **confusion matrix** that
 turns one accuracy number into a story about which garments look like

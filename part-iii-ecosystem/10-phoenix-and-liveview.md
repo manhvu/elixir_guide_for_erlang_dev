@@ -172,14 +172,18 @@ Erlang modules, you already hold the mental model.)
 ```mermaid
 flowchart LR
     R["Plug router"] --> C["Controller action<br/>assigns data"]
-    C --> RD["render(conn, &quot;show.html&quot;)<br/>dispatches by format"]
+    C --> RD["render(conn, :show, ...)<br/>dispatches by format"]
     RD --> T["Compiled template fn<br/>assigns → iodata"]
     T --> L["Layout component<br/>wraps content"]
     L --> P["Plug.Conn response<br/>iodata → socket"]
 ```
 
 1. The controller puts data into `conn.assigns`.
-2. `render/2` looks up the compiled template for the format (`"show.html"`).
+2. `render/3` looks up the compiled template for the format. Phoenix 1.7+
+   takes an **atom** (`render(conn, :show, user: user)`) and resolves the
+   template module from the controller; the older string form
+   `render(conn, "show.html")` is pre-1.7 and you will not meet it in new
+   Phoenix apps.
 3. The template function takes the assigns and returns `iodata` — nested
    lists of binaries, the same structure as `io_lib:format/2` output.
 4. The layout wraps it; `Plug.Conn` sends the iodata straight to the
@@ -206,8 +210,8 @@ A template like this:
 
 ```heex
 <section id={@id}>
-  <h1><%= @title %></h1>
-  <p :for={item <- @items}><%= item.name %></p>
+  <h1>{@title}</h1>
+  <p :for={item <- @items}>{item.name}</p>
 </section>
 ```
 
@@ -293,6 +297,12 @@ The full callback surface, mapped to what each message means:
 | `handle_params/3` | URL params change | `handle_call` variant |
 | `terminate/2` | process exits | best-effort cleanup |
 
+`terminate/2` deserves the caution flag it gets in Ch 23: it is **not
+reliable** unless the process has `Process.flag(:trap_exit, true)` set. A
+LiveView killed by the supervisor's `brutal_kill`, or any untrapped exit,
+skips it entirely. Put anything that must happen on a schedule or in a
+`DynamicSupervisor`, not in `terminate/2`.
+
 One click, end to end:
 
 ```mermaid
@@ -325,21 +335,68 @@ starts Telemetry → PubSub → Endpoint under one supervisor. Open Observer
 process appear/disappear as you open and close browser tabs. Watching that
 correlation once teaches more than any diagram.
 
-Add presence to see distribution for free:
+Add a cluster-wide broadcast in two lines:
 
 1. `use YourAppWeb, :live_view` in any LiveView module.
-2. `Phoenix.PubSub.subscribe(YourApp.PubSub, "room")` in `mount/3`.
-3. `push_event` / broadcast from anywhere in the cluster; `handle_info/2`
-   receives it on every connected tab.
+2. `Phoenix.PubSub.subscribe(YourApp.PubSub, "room")` in `mount/3` (behind
+   `connected?/1`).
+3. Broadcast from anywhere: `Phoenix.PubSub.broadcast(YourApp.PubSub, "room",
+   {:user_joined, user})`. Every connected tab receives it in `handle_info/2`.
 
-Background work from a LiveView uses supervised tasks — never bare spawn:
+That is PubSub — fire-and-forget, no state. When you also want *who* is
+connected (counts, join/leave diffs, deduplicated rejoins), that is
+`Phoenix.Presence`, which is a CRDT-backed wrapper on the same PubSub topic:
 
 ```elixir
-def handle_event("export", _params, socket) do
-  Task.Supervisor.async_nolink(RealtimeDemo.TaskSup, fn ->
-    HeavyExport.run(socket.assigns.user)
+# application.ex — Presence must be supervised, after PubSub, before Endpoint
+children = [
+  {Phoenix.PubSub, name: YourApp.PubSub},
+  YourAppWeb.Presence,   # the `use Phoenix.Presence` module
+  YourAppWeb.Endpoint
+]
+
+# LiveView
+def mount(_params, _session, socket) do
+  if connected?(socket) do
+    YourAppWeb.Presence.track(self(), "room", socket.id, %{online_at: System.system_time(:second)})
+  end
+  {:ok, assign(socket, :room, "room")}
+end
+
+def handle_info(%Phoenix.Socket.Broadcast{event: "presence_diff"}, socket) do
+  {:noreply, assign(socket, :users, YourAppWeb.Presence.list("room"))}
+end
+```
+
+Distinguish the two directions before you build on them: `push_event/3` goes
+*server → a specific browser's JS* (it is a client-side hook, not a cluster
+message), while `Phoenix.PubSub.broadcast/3` goes *node → node* and lands in
+`handle_info/2`.
+
+Background work from a LiveView uses supervised tasks — never bare spawn. The
+`Task.Supervisor` has to be in the tree first:
+
+```elixir
+# application.ex
+children = [
+  RealtimeDemo.Repo,
+  {Task.Supervisor, name: RealtimeDemo.TaskSup},   # required
+  {Phoenix.PubSub, name: RealtimeDemo.PubSub},
+  RealtimeDemoWeb.Endpoint
+]
+```
+
+Then, in the LiveView. Note the task receives a **user_id**, not
+`socket.assigns.user`: the socket is LiveView-shaped state and has no business
+crossing into a worker process.
+
+```elixir
+def handle_event("export", %{"user_id" => user_id}, socket) do
+  task = Task.Supervisor.async_nolink(RealtimeDemo.TaskSup, fn ->
+    HeavyExport.run(user_id)
   end)
-  |> then(&{:noreply, assign(socket, :export_task, &1)})
+
+  {:noreply, assign(socket, :export_task, task)}
 end
 
 def handle_info({ref, :ok}, %{assigns: %{export_task: %Task{ref: ^ref}}} = socket) do
@@ -347,15 +404,20 @@ def handle_info({ref, :ok}, %{assigns: %{export_task: %Task{ref: ^ref}}} = socke
   {:noreply, put_flash(socket, :info, "Export finished")}
 end
 
-def handle_info({:DOWN, _ref, :process, _, reason}, socket) do
+def handle_info({:DOWN, ref, :process, _, reason},
+                %{assigns: %{export_task: %Task{ref: ^ref}}} = socket) do
   {:noreply, put_flash(socket, :error, "Export failed: #{inspect(reason)}")}
 end
 ```
 
-Note the pattern-matching on `%Task{ref: ^ref}` — the pin (Ch 02 gotcha 5)
-routes each result message to the LiveView that owns that specific task.
-`async_nolink` means a crashing export does NOT crash the user's LiveView;
-crashes arrive as `:DOWN` messages you choose how to handle.
+Two details that are load-bearing:
+
+- The `:DOWN` clause **matches the ref** against `socket.assigns.export_task`.
+  A catch-all `def handle_info({:DOWN, _ref, ...}, socket)` fires for every
+  monitor this process happens to hold — including Phoenix's own — and will
+  report someone else's crash as your export failing.
+- `async_nolink` means a crashing export does NOT crash the user's LiveView;
+  the crash arrives as a `:DOWN` message you choose how to handle.
 
 No client framework, no separate websocket server — the supervision tree
 handles lifecycle.
@@ -367,8 +429,10 @@ twice: in your process and in client-side bookkeeping. **Streams** fix both
 ends with per-item operations that bypass regular assigns entirely:
 
 ```elixir
+# Load a page, not the table. `stream/3` still materializes whatever you hand
+# it, so 50_000 rows here would still be 50_000 rows in the LiveView process.
 def mount(_params, _session, socket) do
-  {:ok, stream(socket, :logs, Logs.recent(50_000))}
+  {:ok, stream(socket, :logs, Logs.recent(200))}
 end
 
 def handle_info({:new_log, log}, socket) do
@@ -376,18 +440,27 @@ def handle_info({:new_log, log}, socket) do
 end
 ```
 
-```html
+```heex
 <tbody id="logs" phx-update="stream">
   <tr :for={{id, log} <- @streams.logs} id={id}>
-    <td><%= log.level %></td>
-    <td><%= log.message %></td>
+    <td>{log.level}</td>
+    <td>{log.message}</td>
   </tr>
 </tbody>
 ```
 
+(HEEx prefers `{...}` interpolation, but it is EEx-based and `<%= ... %>`
+still compiles inside a `.heex` template; new code uses `{}`.)
+
 (Stream items render as `{id, item}` pairs and each DOM node **must** carry
 the matching `id` attribute — LiveView raises on a stream container whose
 children lack ids.)
+
+One lifecycle rule to internalize: a stream is rebuilt from scratch on every
+`mount`. Navigate away and back, and your placeholder rows are gone until
+`mount/3` loads again. Any cursor, filter, or scroll position you want to
+survive a remount has to be in the URL params or session and reapplied in
+`mount/3` — streams buy you efficient *updates*, not persistent state.
 
 Properties worth internalizing:
 
@@ -442,16 +515,55 @@ Attaching a handler is plain function registration:
   "lv-event-log",
   [:phoenix, :live_view, :handle_event, :stop],
   fn _event, measurements, metadata, _config ->
-    Logger.debug("#{metadata.event} handled in #{measurements.duration}:")
+    # duration is in NATIVE time units, not milliseconds. Log raw
+    # `measurements.duration` and it looks like a huge number.
+    ms = System.convert_time_unit(measurements.duration, :native, :microsecond)
+    Logger.debug("#{metadata.event} handled in #{ms}µs")
   end,
   %{}
 )
 ```
 
+That `:native` is a general telemetry fact, not a Phoenix quirk: every
+`duration` in every `:telemetry.span/3` is in native units until you convert.
+Logging it raw is the single most common telemetry bug.
+
 In production, `Telemetry.Metrics` aggregates the same events into console,
 StatsD, or Prometheus reporters — metrics without an agent process invented
 by you. Combined with Observer (§10.5) you get both micro views (one
 process) and macro views (fleet-wide rates) on day one.
+
+### Phoenix 1.7–1.8 specifics an Erlang reader will trip on
+
+Four things a 1.5-era tutorial would have taught you that are now different:
+
+| Old | Current |
+|-----|---------|
+| Cowboy as the endpoint server | **Bandit** (1.7+ default) |
+| `render(conn, "show.html")` | `render(conn, :show, assigns)` |
+| string paths for links | **verified routes** — `~p"/users/#{user}"` |
+| hand-rolled auth | `mix phx.gen.auth` |
+
+Verified routes are the one worth adopting immediately: `~p` returns a
+`*path*` at compile time, so a renamed route is a compile error rather than a
+404 in production. The compiler parses the sigil, so you get route existence
+and path-param count checked at compile time; query strings are URL-encoded
+and interpolated safely.
+
+```elixir
+# verified
+<%= link "Edit", to: ~p"/users/#{@user}/edit" %>
+<.button navigate={~p"/users"}>All users</.button>
+
+# unverified — still legal, still a runtime 404 if the route moved
+<%= link "Edit", to: "/users/#{@user}/edit" %>
+```
+
+Auth is one command: `mix phx.gen.auth Accounts User users` generates
+sign-up, log-in, log-out, password reset, and confirmation-email flows
+against `Accounts`, plus a `live_session` block in the router that enforces
+authentication in `on_mount` — which is the LiveView-native way to guard a
+LiveView, and where Ch 27's `live_session` explanation becomes load-bearing.
 
 ## Explore More
 

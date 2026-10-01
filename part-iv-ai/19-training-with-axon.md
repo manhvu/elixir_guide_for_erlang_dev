@@ -24,12 +24,35 @@ If you've written `gen_server` state loops, this shape is familiar: pure
 functions threaded through an explicit state value — no hidden training
 session object, no side effects between steps.
 
+## 19.0 Setup
+
+Every example in this chapter needs these. In a Livebook cell, or in
+`mix.exs` for a project:
+
+```elixir
+Mix.install([
+  {:axon, "~> 0.8"},
+  {:nx, "~> 0.13"},
+  {:exla, "~> 0.13"},
+  {:scidata, "~> 0.1"},      # MNIST downloads (§19.1)
+  {:polaris, "~> 0.1"},      # optimizers and schedules (§19.1)
+  {:vega_lite, "~> 0.1"}     # loss curves (§19.5)
+  # {:bumblebee, "~> 0.7"}   # §19.4 fine-tuning only
+])
+```
+
+`Axon.Loop.run/4` requires a real compiler — passing `Nx.BinaryBackend` as
+the compiler raises `expected compiler callback __jit__/5 is missing`. Use
+`EXLA`, or drop `compiler:` and let the default apply.
+
 ## 19.1 MNIST End-to-End (The Canonical Walkthrough)
 
 ### Step 1 — Data
 
 ```elixir
-Nx.default_backend(EXLA.Backend)
+# Livebook/IEx: global, so Tasks and spawned processes inherit it.
+# In a Mix project use `config :nx, :default_backend, EXLA.Backend` instead.
+Nx.global_default_backend(EXLA.Backend)
 
 {images, labels} = Scidata.MNIST.download()   # 60k 28x28 grayscale digits
 {image_data, image_type, _shape} = images
@@ -39,6 +62,7 @@ images =
   image_data
   |> Nx.from_binary(image_type)
   |> Nx.divide(255)                 # normalize to [0,1]
+  |> Nx.as_type(:f32)               # u8→f32 explicitly; loss fns expect floats
   |> Nx.reshape({60000, 784})       # flatten 28x28 → 784
 
 labels =                             # one-hot: {60000, 10}
@@ -46,15 +70,20 @@ labels =                             # one-hot: {60000, 10}
   |> Nx.from_binary(label_type)
   |> Nx.reshape(label_shape)
   |> Nx.new_axis(-1)
-  |> Nx.equal(Nx.iota({1, 10}))
+  |> Nx.equal(Nx.tensor(Enum.to_list(0..9)))
+  |> Nx.as_type(:f32)               # comparison yields u8 — cast it
 ```
 
 Why each step matters:
 
 - `Nx.from_binary/2` turns raw bytes into a typed tensor.
 - `/255` normalization helps gradient descent converge.
-- One-hot via `Nx.equal(Nx.new_axis(labels, -1), Nx.iota({1, 10}))` — a
-  broadcast comparison producing `{60000, 10}` of `0.0/1.0`.
+- One-hot via a broadcast `Nx.equal/2` producing `{60000, 10}` of `0.0/1.0`.
+- The two `as_type(:f32)` calls are not decoration: `/255` on a `u8` tensor
+  yields `f32` already, but `Nx.equal/2` returns `u8` (0/1). Loss functions
+  want floats, and an implicit promotion there is exactly the silent step
+  Erlang developers distrust. (`Nx.iota({1, 10})` also works, but the
+  explicit tensor reads closer to Scidata's own README.)
 
 Scidata deserves a nod for Erlang veterans: it downloads, verifies, and
 decodes the dataset into raw binaries — the "fetch bytes, parse once, share
@@ -66,6 +95,12 @@ it learns anything.
 ### Step 2 — Split & batch lazily
 
 ```elixir
+# Scidata.MNIST.download() returns the 60k TRAIN set only. The canonical
+# 10k test set is a separate call: Scidata.MNIST.download_test().
+#
+# The manual split below stays self-contained (one download, and it exercises
+# slice_along_axis) at the cost of not being the official split — fine for a
+# first run, wrong for a number you intend to publish.
 train_images = Nx.slice_along_axis(images, 0, 50_000)
 train_labels = Nx.slice_along_axis(labels, 0, 50_000)
 
@@ -76,24 +111,36 @@ batch_size = 64
 
 train_data =
   train_images
-  |> Nx.to_batched(batch_size)                    # lazy Stream of batches
-  |> Stream.zip(Nx.to_batched(train_labels, batch_size))
+  |> Nx.to_batched(batch_size, leftover: :discard)   # lazy Stream of batches
+  |> Stream.zip(Nx.to_batched(train_labels, batch_size, leftover: :discard))
 
 test_data =
   test_images
-  |> Nx.to_batched(batch_size)
-  |> Stream.zip(Nx.to_batched(test_labels, batch_size))
+  |> Nx.to_batched(batch_size, leftover: :discard)
+  |> Stream.zip(Nx.to_batched(test_labels, batch_size, leftover: :discard))
 ```
 
 `Stream.zip` yields `{image_batch, label_batch}` tuples; only one batch is in
 memory at a time.
 
-Peek at the mechanics, because they shape everything downstream:
-`Nx.to_batched/2` pads a trailing partial batch up to full size by default
-(`discard: true` drops it instead). Constant shapes mean the kernel compiled
-for batch one serves every batch — zero mid-training recompiles. Peak
-activation memory is `batch_size × 784 × 4` bytes, not dataset-sized; the
-lazy stream is the whole reason.
+Peek at the mechanics, because they shape everything downstream.
+`Nx.to_batched/3` takes a `:leftover` option:
+
+```elixir
+# default: leftover: :repeat — a short final batch is padded up to full size
+Nx.to_batched(t, 64)
+# :discard — drop the tail instead, so every batch is exactly 64
+Nx.to_batched(t, 64, leftover: :discard)
+```
+
+There is **no `discard: true`** option — `keyword!` rejects it with
+`unknown key :discard`. That distinction decides whether your training loop
+recompiles: with the default padding you get constant shapes, so the kernel
+compiled for batch one serves every batch and you recompile zero times
+mid-epoch. Be explicit either way rather than relying on the default.
+
+Peak activation memory is `batch_size × 784 × 4` bytes, not dataset-sized;
+the lazy stream is the whole reason.
 
 ### Step 3 — Model
 
@@ -157,8 +204,31 @@ Nothing hides in macro magic — the loop is a reduction over your stream
 with a state struct threaded through. That is why you can inject callbacks
 anywhere (§19.5) or abandon it for §19.2's manual version.
 
-`trained_state` carries `params` + `optimizer_state` — pass it back into
-`run/4` to resume training later.
+Two contract details worth pinning down:
+
+- **`run/4` returns an `%Axon.ModelState{}`** — params, trainable state, and
+  the data/telemetry counters — *not* an `Axon.Loop.State`. The struct has no
+  `:step_state` field. Passing that return value straight back into
+  `evaluator |> run(data, ...)` is correct, and the evaluator needs exactly
+  this: a container the model can use as its parameters.
+- **Passing `%{}` as `init` is deprecated** — you will see
+  `passing parameter map to initialization is deprecated, use %Axon.ModelState{} instead`.
+  There is no `ModelState.init/1`. To build one from a parameter map, use
+  `Axon.ModelState.new/1`:
+
+  ```elixir
+  # resuming: you already HAVE a ModelState from a previous run/4
+  trained_state = Axon.Loop.run(loop, data, previous_state, epochs: 5)
+
+  # building from raw params: new/1 takes a map of tensors, not the model
+  state = Axon.ModelState.new(%{"dense_0" => %{kernel: w, bias: b}})
+  ```
+
+  For a from-scratch run `%{}` still works; for code you intend to keep,
+  thread the `ModelState` returned by `run/4`.
+
+Because `run/4` hands back the model state directly, `trained_state` can be
+passed into `run/4` again to resume training later.
 
 Optimizers beyond SGD come from Polaris:
 `Polaris.Optimizers.adam(learning_rate: 0.001)`.
@@ -186,12 +256,14 @@ serving (Ch 21), not in optimizer micro-choice.
 test_image = Nx.slice_along_axis(test_batch, 0, 1)    # keep batch dim {1, 784}
 
 test_image
-|> then(&predict_fn.(trained_state, &1))
+|> predict_fn.(trained_state)     # params first, then input
 |> Nx.argmax()
 #=> 7 (predicted digit)
 ```
 
-Models always expect batched input — slice keeps the `{1, ...}` dimension.
+`predict_fn/2` takes `(params, input)` — no `then/2` needed, and no pipe
+required. Models always expect batched input, which is why the slice keeps
+the `{1, 784}` dimension rather than flattening it to `{784}`.
 
 ## 19.2 Custom Training Loop With `defn + grad`
 
@@ -286,16 +358,25 @@ positions, the same reuse-over-copy instinct as good Erlang.
 
 ## 19.4 Transfer Learning With Bumblebee Weights
 
+Ch 20 is the full Bumblebee tour; here it appears only as a source of
+pre-trained weights. **The data pipeline must be rewired** — §19.1's MNIST
+stream yields `{images {B, 784}, one_hot_labels}`, and a ViT expects
+`{B, 224, 224, 3}` with integer class labels. Reusing `train_data` here fails
+on shape before it ever reaches the loss.
+
 ```elixir
 num_classes = 2
 
-# 1. Load spec with a classification head, set your label count
+# 1. Load spec with a classification head, set your label count.
+# id_to_label drives Bumblebee's own postprocessing — an empty map yields
+# "LABEL_0"/"LABEL_1" placeholders.
 {:ok, spec} =
   Bumblebee.load_spec({:hf, "google/vit-base-patch16-224"},
     architecture: :for_image_classification
   )
 
-spec = Bumblebee.configure(spec, num_labels: num_classes, id_to_label: %{})
+spec = Bumblebee.configure(spec, num_labels: num_classes,
+                                 id_to_label: %{0 => "cat", 1 => "dog"})
 
 # 2. Load pre-trained weights; head is freshly initialized
 {:ok, model_info} =
@@ -306,7 +387,9 @@ spec = Bumblebee.configure(spec, num_labels: num_classes, id_to_label: %{})
 # 3. Extract logits output
 logits_model = Axon.nx(vit_model, & &1.logits)
 
-# 4. Train with Axon.Loop
+# 4. Train with Axon.Loop.
+# sparse: true expects INTEGER labels {B}, not one-hot {B, C}. If your stream
+# yields one-hot, drop sparse: and pass the dense matrix instead.
 loss = &Axon.Losses.categorical_cross_entropy(&1, &2,
   reduction: :mean, from_logits: true, sparse: true)
 
@@ -317,8 +400,14 @@ loop =
   |> Axon.Loop.trainer(loss, optimizer, log: 1)
   |> Axon.Loop.metric(:accuracy)
 
-# Axon.Loop.run(loop, train_data, params, epochs: 3, compiler: EXLA, strict?: false)
+# train_data here is a NEW stream yielding {images {B,224,224,3} f32, labels {B} s32}
+# — not §19.1's MNIST stream.
+Axon.Loop.run(loop, image_data, params, epochs: 3, compiler: EXLA)
 ```
+
+`strict?: false` is off by default; leaving it on means the loop raises on any
+JIT cache miss. Keep it on unless you are deliberately tolerating per-shape
+recompiles.
 
 Backbone stays pre-trained; only the new head learns — the standard
 fine-tuning entry point.
@@ -353,19 +442,34 @@ trained_state =
   |> Axon.Loop.run(train_data, %{}, epochs: 10)
 
 history = Agent.get(history_agent, & &1) |> Enum.reverse()
+
+# `state.metrics` is a string-keyed map of *tensors* — convert before plotting,
+# or VegaLite receives `%Nx.Tensor{}` structs it cannot serialize.
+losses     = Enum.map(history, &Nx.to_number(&1["loss"]))
+accuracies = Enum.map(history, &Nx.to_number(&1["accuracy"]))
 ```
 
 Plot with VegaLite's fold trick (wide → long format):
 
 ```elixir
 Vl.new(title: "Training Metrics", width: 600, height: 300)
-|> Vl.data_from_values(epoch: 1..10, loss: losses, accuracy: accuracies)
+|> Vl.data_from_values(
+     epoch: Enum.to_list(1..length(losses)),   # one entry per recorded metric
+     loss: losses,
+     accuracy: accuracies
+   )
 |> Vl.transform(fold: ["loss", "accuracy"], as: ["metric", "value"])
 |> Vl.mark(:line, point: true)
 |> Vl.encode_field(:x, "epoch", type: :quantitative)
 |> Vl.encode_field(:y, "value", type: :quantitative)
 |> Vl.encode_field(:color, "metric", type: :nominal)
+|> Kino.VegaLite.new()
 ```
+
+In Livebook, `Axon.Loop.kino_vega_lite_plot/4` pushes each iteration's metric
+to a `Kino.VegaLite` plot in one call — worth using instead of the
+hand-rolled history agent when you only want a curve. Keep the manual version
+when you need the history for something else (checkpoint decisions, exports).
 
 ### Reading a Confusion Matrix
 
@@ -412,6 +516,21 @@ model, then stopping earlier. Read the plotted gap: widening means
 memorizing; both curves low means underfitting — the answer there is
 capacity or training time, not regularization.
 
+### When NOT to Use Axon: Scholar and the Manual Loop
+
+Axon is for **neural** networks. For classical ML — logistic regression,
+decision trees, k-means, a tabular model with a few thousand rows — the
+right tool is `Scholar`, which implements scikit-learn's algorithms as
+`defn` functions on the same backends (Ch 13 §13.4, lab LAB2):
+
+```elixir
+model = Scholar.Linear.LogisticRegression.fit(x, y, num_classes: 2)
+```
+
+Reach for Axon when the architecture is what you are designing (convolutions,
+attention, embeddings). Reach for Scholar when the *algorithm* is the thing
+and the architecture is a row of coefficients.
+
 ### Validation Split and Early Stopping
 
 `Axon.Loop.validate/3` evaluates the model on held-out data after each
@@ -439,8 +558,36 @@ trained_state =
 ```
 
 Keep the best-seen `ModelState` (not merely its loss) and restore it after
-the run — late epochs often regress past the optimum. For a hard stop,
-return `{:halt, state}` from the callback once patience runs out.
+the run — late epochs often regress past the optimum.
+
+**Halt atoms.** An event handler must return `{status, state}` where status
+is one of exactly three atoms:
+
+```elixir
+:continue     # continue this epoch and keep looping
+:halt_epoch   # end this epoch, start the next
+:halt_loop    # stop entirely
+```
+
+There is no `{:halt, state}` — `{:halt, state}` is not a valid return and
+will not stop the loop. `{:halt_loop, state}` is the hard stop you want.
+
+And you probably should not hand-roll it: Axon ships both of these, and they
+handle the metric comparison and patience bookkeeping correctly.
+
+```elixir
+mnist_model
+|> Axon.Loop.trainer(:categorical_cross_entropy, :sgd)
+|> Axon.Loop.validate(mnist_model, val_data)
+|> Axon.Loop.early_stop("validation_loss", mode: :min, patience: 3)
+|> Axon.Loop.checkpoint(criteria: "validation_loss",
+                        path: "checkpoints",
+                        mode: :min, patience: 5)
+|> Axon.Loop.run(train_data, %{}, epochs: 30)
+```
+
+`Axon.Loop.checkpoint/2` is also the right answer to "how do I persist the
+best model" — see §19.7.
 
 ## 19.6 Custom Layers
 
@@ -468,26 +615,43 @@ or wrapping raw Nx ops.
 ## 19.7 Saving and Loading Trained Models
 
 An `Axon.ModelState` is tensors plus the model spec, so persistence reduces
-to serialization. The BEAM-native shortcut:
+to serialization — with one non-negotiable step. **You must copy every tensor
+to `Nx.BinaryBackend` first.** `Axon.ModelState` derives `Nx.Container`, so
+the built-in copy walks the whole parameter tree for you (verified on
+axon 0.8.1 / nx 0.13.1):
 
 ```elixir
-# save — copy tensors to BinaryBackend first (Nx.backend_copy), then:
-File.write!("mnist_state.term", :erlang.term_to_binary(trained_state))
+host_state = Nx.backend_copy(trained_state, Nx.BinaryBackend)
 
-# load
-restored =
-  "mnist_state.term"
-  |> File.read!()
-  |> :erlang.binary_to_term()
+File.write!("mnist_state.term", :erlang.term_to_binary(host_state))
+
+restored = "mnist_state.term" |> File.read!() |> :erlang.binary_to_term()
+```
+
+Skip the copy and it *appears* to work — `term_to_binary` succeeds, the file
+has bytes, and the reload produces a struct. Then the first inference raises:
+
+```text
+** (RuntimeError) Invalid buffer passed to Execute() ... Buffer has been deleted or donated.
+```
+
+Because the serialized payload was an EXLA device *reference*, not data.
+`Nx.backend_copy/2` and `Nx.backend_transfer/2` both recurse through
+`Nx.Container` structs, maps, and tuples, so the single call above reaches
+every nested parameter (`Nx.Container` is the protocol for exactly this job).
+
+Prefer Axon's own facility when you can — it handles the serialization for you:
+
+```elixir
+|> Axon.Loop.checkpoint(criteria: "validation_loss", path: "checkpoints", mode: :min)
 ```
 
 Caveats separating toys from production:
 
 - Tensor *payloads* survive `term_to_binary` as plain binaries (stable
   across OTP releases), but treat the wrapper as a BEAM-internal format.
-- EXLA-backed tensors do not serialize meaningfully — copy to
-  `Nx.BinaryBackend` before saving. Ch 21's `ML.Persistence` goes further
-  with explicit type+shape encoding so loads are backend-agnostic.
+- Ch 21's `ML.Persistence` goes further with explicit type+shape encoding so
+  loads are backend-agnostic.
 - Store the model spec alongside the parameters; parameters without their
   graph are opaque bytes. Pair saved model blobs with JSON metadata
   (`saved_at`, shapes, training config) — Ch 21's blueprint shows the pattern.
@@ -505,7 +669,7 @@ parameter plus a manifest) rather than hoping for framework-level formats.
   (Moriarity) — chapters 4–7 cover this chapter's material in book depth
 - Exercise idea: train §19.1's MLP to >95%, then retrain with dropout
   removed and compare test accuracy — regularization you can measure
-- Practice Labs: [Chapter 33 — Two Spirals](../part-vii-ai-practice-labs/livebooks/LAB3_axon_spiral.livemd), [Chapter 34 — Fashion-MNIST CNN](../part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd), and [Chapter 35 — Character-Level LSTM](../part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) — all-new datasets, training discipline, and
+- Practice Labs: [Lab 3 — Two Spirals](../part-vii-ai-practice-labs/livebooks/LAB3_axon_spiral.livemd), [Lab 4 — Fashion-MNIST CNN](../part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd), and [Lab 5 — Character-Level LSTM](../part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) — all-new datasets, training discipline, and
   sequence modeling
 
 ## Checkpoint

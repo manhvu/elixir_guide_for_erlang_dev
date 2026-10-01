@@ -35,6 +35,10 @@ computation, token generation/sampling, KV cache management.
 > The BEAM doesn't need to do every computation itself. It orchestrates
 > specialized runtimes extremely well.
 
+That thesis is Chapter 29's subject, developed as the five-layer chain and
+the deployment consequences. This chapter is the concrete version: adapters,
+streaming, RAG, and an agent loop you can run today.
+
 ## 28.2 The Adapter Pattern
 
 One interface, swappable transports (Port to llama.cpp binary, NIF into its
@@ -42,7 +46,7 @@ library, HTTP to Ollama/vLLM/TGI, or local Nx/Bumblebee):
 
 ```elixir
 defmodule LLM do
-  @type backend :: :port | :nif | :http | :nx
+  @type backend :: :port | :http | :nx
 
   def complete(prompt, opts \\ []) do
     case Keyword.get(opts, :backend, :http) do
@@ -134,11 +138,16 @@ Erlang. Same public API, open for extension without touching dispatch.
 
 ## 28.3 Streaming Into LiveView
 
-Ollama streams NDJSON. With Req, `into: :self` turns the response body into a
-lazy `Stream` of raw chunks — a perfect fit:
+Ollama streams NDJSON. With Req, `into: :self` makes the response body a
+lazy enumerable — a perfect fit. Two things to know about the modern `Req`
+shape: the body becomes a `%Req.Response.Async{}` struct (which *implements*
+`Enumerable`, so you iterate it rather than pattern-matching a "stream"), and
+`into: :self` delivers messages to the calling process, so consume it there or
+in a process that stays alive.
 
 ```elixir
 defmodule LLM.Stream do
+  @spec stream_complete(String.t(), keyword()) :: Enumerable.t()
   def stream_complete(prompt, opts \\ []) do
     url = Keyword.get(opts, :url, "http://localhost:11434/api/generate")
     model = Keyword.get(opts, :model, "llama3")
@@ -147,9 +156,12 @@ defmodule LLM.Stream do
            json: %{model: model, prompt: prompt, stream: true},
            into: :self
          ) do
-      {:ok, %Req.Response{status: 200, body: chunk_stream}} ->
-        chunk_stream
-        |> Stream.map(&parse_ollama_chunk/1)
+      {:ok, %Req.Response{status: 200, body: body}} ->
+        body
+        |> to_chunks()
+        # reassemble FIRST: TCP chunks are not lines (see LLM.Lines below)
+        |> LLM.Lines.to_lines()
+        |> Stream.map(&parse_ollama_line/1)
         |> Stream.reject(&(&1 == ""))
 
       {:ok, resp} ->
@@ -160,29 +172,60 @@ defmodule LLM.Stream do
     end
   end
 
-  # Ollama NDJSON lines look like:
-  # {"response":"Hel","done":false}\n{"response":"lo","done":true}
-  defp parse_ollama_chunk(chunk) do
-    case Jason.decode(chunk) do
+  # with into: :self the body is %Req.Response.Async{} — enumerable, and
+  # each element is whatever Req hands over (bytes or already-decoded
+  # chunks depending on the response content-type). Handle both:
+  defp to_chunks(%Req.Response.Async{} = async), do: Enumerable.to_list(async)
+  defp to_chunks(binary) when is_binary(binary), do: [binary]
+
+  # A COMPLETE line looks like:
+  # {"response":"Hel","done":false}
+  defp parse_ollama_line(line) do
+    case Jason.decode(line) do
       {:ok, %{"response" => text}} -> text
       _ -> ""
     end
   end
 end
-
-# In a LiveView:
-def handle_event("chat", %{"message" => msg}, socket) do
-  {:noreply,
-   socket
-   |> assign(:stream, LLM.Stream.stream_complete(msg))
-   |> assign(:response, "")}
-end
-
-# Consume the lazy stream in handle_info and push deltas to the client.
 ```
 
-The stream is pull-based and backpressured — if rendering can't keep up,
-HTTP reads pause. Same shape as `Stream.resource`, just provided by Req.
+Two contract details this shape gets right, both of which are easy to get
+wrong:
+
+- **`stream_complete/2` returns an `Enumerable.t()`, not `{:ok, stream}`.**
+  An HTTP request either succeeds and yields a stream, or fails — there is
+  no "stream plus an error tag" middle. Failures are *elements* in the
+  stream (`[{:error, reason}]`), so a consumer can handle them mid-stream.
+  Writing `{:ok, stream} = LLM.Stream.stream_complete(msg)` raises
+  `MatchError`.
+- **Reassemble before parsing.** Decoding a raw TCP chunk with `Jason.decode/1`
+  fails for any chunk that ends mid-JSON, which is most of them — the
+  partial pieces get silently dropped by `parse_ollama_line`'s catch-all and
+  your output arrives with holes in it. `LLM.Lines.to_lines/1` buffers the
+  partial tail; only complete lines reach the parser.
+
+Consuming it in a LiveView — note the stream is *pulled*, not assigned:
+
+```elixir
+def handle_event("chat", %{"message" => msg}, socket) do
+  owner = self()
+
+  Task.start(fn ->
+    LLM.Stream.stream_complete(msg)
+    |> Enum.each(&send(owner, {:token, &1}))
+  end)
+
+  {:noreply, assign(socket, :response, "")}
+end
+
+def handle_info({:token, text}, socket) do
+  # streams are the right tool for a growing list; plain append is fine here
+  {:noreply, update(socket, :response, &(&1 <> text))}
+end
+```
+
+Assigning the lazy `Stream` to the socket would work but never consume it —
+nothing pulls, so nothing renders.
 
 ### Backpressure, Made Explicit
 
@@ -214,9 +257,26 @@ end
 |---------|----------|
 | Oban workers | Background jobs (summarization, embedding backfills) |
 | GenStage | Batch requests → one LLM call → fan out |
-| Poolboy | Pool of Port/NIF connections to llama.cpp |
+| `NimblePool` | Bounded pool of Port/NIF connections to llama.cpp |
+| `Finch` | HTTP connection pools + adaptive limits — the current answer for HTTP, not poolboy |
 | Phoenix Channels | Real-time streaming to browsers |
 | Nx.Serving | Batched local inference for embeddings/classification |
+
+**On poolboy:** it filled a real gap and is now unmaintained. For Erlang
+migrators it is still the reflex, and for a pool of Port connections it works
+— but new code should use [`NimblePool`](https://hexdocs.pm/nimble_pool/),
+which is a small supervisor-friendly pool with built-in checkout timeouts.
+For HTTP specifically, do not hand-roll a pool at all:
+[`Finch`](https://hexdocs.pm/finch/) owns the connections and already
+handles keepalive and per-host limits:
+
+```elixir
+# in your supervision tree
+{Finch, name: MyApp.Finch}
+
+# in the adapter — no Req pool options to configure
+Req.new(url: url, finch: [name: MyApp.Finch], json: payload)
+```
 
 ### Wrong vs Right: Fan-Out Shape
 
@@ -243,7 +303,7 @@ results =
 
 `max_concurrency` + `timeout`: GenStage's demand-based flow control in
 one option. (The underlying `Task.async_stream` failure semantics —
-laziness over tasks, the `{:ok, _}/{:exit, _}` contract — are §5.5.2;
+laziness over tasks, the `{:ok, _}/{:exit, _}` contract — are Ch 05 §5.5.2;
 note `max_concurrency` bounds parallelism, not provider rate — a 429
 still needs the retry policy below.)
 
@@ -325,7 +385,7 @@ defmodule RAGPipeline do
     context = Enum.map_join(chunks, "\n---\n", & &1.content)
 
     prompt = build_prompt(question, context)
-    {:ok, stream} = LLM.Stream.stream_complete(prompt)
+    stream = LLM.Stream.stream_complete(prompt)
 
     stream
   end
@@ -542,7 +602,7 @@ restarts a wedged loop, and `:sys` traces every transition.
 - Exercise idea: extend §28.5's RAGPipeline with real pgvector retrieval —
   embed documents at write time with an Oban worker, query-time top-k in
   Ecto, stream answers through a LiveView
-- Practice Lab: [Chapter 36 — Bumblebee Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) —
+- Practice Lab: [Lab 6 — Bumblebee Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) —
   the retrieval/re-ranking half of this chapter's RAG pipeline, built on
   an all-new support-desk example
 

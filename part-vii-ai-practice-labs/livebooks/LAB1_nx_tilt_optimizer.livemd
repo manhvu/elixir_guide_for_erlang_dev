@@ -2,8 +2,7 @@
 
 ## Section
 
-A companion to **Chapter 31 — Lab: Nx Optimization**. Chapters 17 and 18
-explained tensors, `defn`, gradients, and backends. This lab makes you
+Chapters 17 and 18 explained tensors, `defn`, gradients, and backends. This lab makes you
 *use* them on a problem that is not a toy function on a whiteboard:
 squeezing daily energy out of a solar tracker. Every example is new — we
 optimize the daily energy output of a solar panel by finding its best

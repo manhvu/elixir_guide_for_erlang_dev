@@ -9,16 +9,30 @@ everything in Part IV.
 
 ## 17.1 The Four Abstractions
 
-| Abstraction | Purpose | Key Insight |
-|-------------|---------|-------------|
-| `Nx.Tensor` | Immutable multi-dimensional array | Struct wrapping backend-specific data |
+| Abstraction | Purpose | Implementations / instances |
+|-------------|---------|----------------------------|
+| `Nx.Tensor` | Immutable multi-dimensional array | struct wrapping backend-specific data |
 | `Nx.Defn` | Numerical definition (macro) | Elixir subset compiled to backend IR |
-| `Nx.Backend` | Execution backend behaviour | Defines tensor ops, memory, compilation |
-| `Nx.Container` | Backend-specific data storage | BinaryBackend, EXLA (XLA), EMLX (MLX) |
+| `Nx.Backend` | Storage + op dispatch **behaviour** | `Nx.BinaryBackend`, `EXLA.Backend`, `EMLX.Backend`, `Torchx.Backend` |
+| `Nx.Container` | Protocol: what `defn` can **traverse** | tuples, maps, `@derive {Nx.Container, containers: [:params]}` structs |
 
-**Types:** tensors carry shape `{dims...}` and type `{:f | :s | :u, bits}` —
-`f32`, `f64`, `bf16`, `s8..s64`, `u8..u64`, `c64/c128`, `boolean`. Shapes can
-have dynamic (`nil`) dims for batch size.
+`Nx.Container` is the one that confuses newcomers, because the name suggests
+storage. It is not: storage is `Nx.Backend`. `Nx.Container` is the protocol
+that teaches `defn` how to walk a data structure holding tensors — a tuple of
+`(weights, bias)`, a map of named params, a struct. Auto-derived so `Axon`
+can pass parameter containers through functions:
+
+```elixir
+defmodule MyParams do
+  @derive {Nx.Container, containers: [:w, :b]}
+  defstruct w: nil, b: nil
+end
+```
+
+**Types:** tensors carry shape `{dims...}` and type
+`{:f | :s | :u, bits}` — `u2/u4/u8…u64`, `s2/s4…s64`, `f8/f16/f32/f64`,
+`bf16`, `c64/c128`. Shapes can have dynamic (`nil`) dims for batch
+size.
 
 **Memory model:** tensors are immutable; operations return new tensors. The
 Elixir GC handles tensor structs; the backend manages device memory.
@@ -54,14 +68,18 @@ Everything in this chapter runs in a Livebook cell (or `iex` after
 ```elixir
 Mix.install([
   {:nx, "~> 0.13"},
-  {:exla, "~> 0.13"},
-  {:emlx, "~> 0.4"}   # Apple Silicon alternative to EXLA
+  {:exla, "~> 0.13"}
+  # {:emlx, "~> 0.4"}   # Apple Silicon alternative to EXLA — see note
 ])
 ```
 
 First evaluation compiles dependencies (slow); later cells are instant. If
 you skip a native backend entirely, plain `{:nx, "~> 0.13"}` alone works
 everywhere on `Nx.BinaryBackend`.
+
+Add `emlx` **only on Apple Silicon**. Pulling it into a Linux CI job
+downloads a whole MLX toolchain you will never invoke there, since EXLA
+covers CPU on every platform (Ch 18).
 
 ## 17.3 Tensor Basics
 
@@ -252,10 +270,16 @@ through unchanged):
 ```elixir
 defn inspected(x) do
   x
-  |> hook(&IO.inspect(Nx.shape(&1), label: "post-linear"))
+  |> hook(fn t -> IO.inspect(Nx.shape(t), label: "post-linear") end)
   |> relu()
 end
 ```
+
+Note the anonymous `fn`: **the callback's return value is ignored** and `x`
+passes through unchanged. Writing `&IO.inspect(Nx.shape(&1), ...)` looks
+equivalent but returns a shape *tuple*, which reads as if the tensor were
+being replaced by its shape. It isn't — but the code misleads every reader
+including its author.
 
 ## 17.5 Automatic Differentiation
 
@@ -324,8 +348,17 @@ You will rarely write this yourself — Axon losses embed the trick — but
 recognizing a max-subtraction in library code tells you it is overflow
 armor, not style.
 
-Note for Nx 0.13+: `Nx.Defn.jacobian/2` and `vmap/2` were removed — Nx ops
-are naturally batched, so an `mlp/2` already runs across a batch dimension.
+For per-example maps over a batch, `Nx.vectorize/2` is the tool:
+
+```elixir
+defn per_example_loss(t) do
+  Nx.vectorize(t, :batch)
+end
+```
+
+You rarely need `vmap`/`jacobian` because Nx ops are naturally batched — an
+`mlp/2` already runs across a batch dimension, and `Axon` handles gradients
+for you.
 
 ## 17.6 Performance Tips
 
@@ -336,8 +369,69 @@ are naturally batched, so an `mlp/2` already runs across a batch dimension.
 | Batch operations | GPU utilization; avoid scalar loops |
 | Keep data on device | Don't `Nx.to_flat_list` in hot paths |
 | Use bf16 | Half memory, faster on modern GPUs / Apple Silicon |
-| Compile with fixed shapes | `compile: [batch_size: 32]` lets XLA specialize |
-| Profile with `print_expr/2` | See the fused computation graph |
+| Compile with fixed shapes | a `Nx.template/2` lets XLA specialize per shape |
+| Read the fused graph | `print_expr/1` from `Nx.Defn.Kernel`, *inside* a `defn` |
+
+Specializing on shape is what `defn`'s JIT cache keys on, and it is the layer
+*below* Bumblebee's `compile:` / `Nx.Serving` options — those keys specialize
+on a **batch key**, not on a raw shape:
+
+```elixir
+# raw defn: specialize on templates for EVERY argument, then compile once
+x_t = Nx.template({32, 784}, :f32)
+w1_t = Nx.template({784, 256}, :f32)
+b1_t = Nx.template({256}, :f32)
+w2_t = Nx.template({256, 10}, :f32)
+b2_t = Nx.template({10}, :f32)
+
+compiled =
+  Nx.Defn.compile(&MathOps.mlp/2, [x_t, %{w1: w1_t, b1: b1_t, w2: w2_t, b2: b2_t}],
+                  compiler: EXLA)
+
+compiled.(real_x, real_params)   # a callable, cached by shape
+```
+
+Note the params argument is a map — `mlp/2` reads `params.w1` etc, and a map
+is an `Nx.Container`, so the whole structure is part of the specialization
+key. A `compile/3` list must cover every argument, or the resulting closure
+raises when called with the missing one.
+
+And to see the graph the compiler will build, print the expression from
+*inside* the `defn`. `import Nx.Defn` injects `Nx.Defn.Kernel` into the
+body, so `print_expr/1` is available bare and takes an already-built
+expression — not a capture plus templates:
+
+```elixir
+defmodule MathOps do
+  import Nx.Defn
+
+  defn traced(x) do
+    y = Nx.multiply(x, 2)
+    print_expr(y)      # prints #Nx.Tensor< Nx.Defn.Expr ... >
+    Nx.add(y, 1)
+  end
+end
+```
+
+Verified output shape:
+
+```text
+#Nx.Tensor<
+  f32[2]
+
+  Nx.Defn.Expr
+  parameter a:0       f32[2]
+  b = multiply 2, a   f32[2]
+>
+```
+
+Two things that do *not* work: passing a capture plus templates to
+`print_expr` (`print_expr/2`'s second argument is `IO.inspect` options,
+not a template list), and `Nx.Defn.Debug` as a debugging entry point
+(`@moduledoc false`; it is a private compiler shim).
+
+If a benchmark varies shapes, you are timing the compiler — see the harness
+in Ch 18 §18.8.
 
 ## 17.7 Serialization and Named Axes
 
@@ -359,10 +453,13 @@ head or the sequence?" stops being a bug class:
 ```elixir
 defn mean_over_batch(t) do
   t
-  |> Nx.rename(batch: 0, features: 1)
-  |> Nx.mean(axes: [:batch])    # keyword instead of position 0
+  |> Nx.rename([batch: 0, features: 1])   # rename/2 takes a LIST of names
+  |> Nx.mean(axes: [:batch])             # keyword instead of position 0
 end
 ```
+
+Names must be set before you use them — `Nx.rename/2` on an unnamed tensor
+assigns, it does not require.
 
 Adopt them for models with three-plus dimensions; skip for throwaway
 scripts where positions are obvious.
@@ -375,7 +472,7 @@ scripts where positions are obvious.
   custom transforms, hooks for mid-graph inspection
 - [Autodiff explainer in the Axon book](https://elixir-nx.org/data/books/axon_book.pdf) —
   reverse-mode differentiation with Nx examples (free PDF)
-- Practice Lab: [Chapter 31 — Nx Optimization](../part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd) —
+- Practice Lab: [Lab 1 — Nx Optimization](../part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd) —
   gradient ascent, container gradients, and a backend benchmark on an
   all-new solar-tracker example
 - Exercise idea: implement softmax twice — once with plain Elixir lists, once

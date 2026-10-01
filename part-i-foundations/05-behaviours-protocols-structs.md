@@ -6,7 +6,15 @@ idiom of the ecosystem.
 
 The one-line map: behaviours answer *"which module implements this
 interface?"*; protocols answer *"what does this operation mean for this kind
-of value?"*
+of value?"*.
+
+> **From Erlang you know:** `use GenServer`, `@behaviour`, `behaviour_info/1`,
+> `@callback`, `@optional_callbacks` — all of it, unchanged, and the compiler
+> enforces the same contract in the same way. Everything new in this chapter
+> is the *second* axis: protocols dispatch on the type of the data rather
+> than on a module you pass in, and structs give you records with field-level
+> syntax. If you only ever write behaviours, you are writing Erlang that
+> compiles.
 
 ## 5.1 Behaviours (Same as Erlang)
 
@@ -80,11 +88,24 @@ either language:
 
 ```elixir
 iex> GenServer.behaviour_info(:callbacks)
-[code_change: 3, handle_call: 3, handle_cast: 2, ...]
+[terminate: 2, init: 1, handle_info: 2, handle_continue: 2, handle_cast: 2,
+ handle_call: 3, format_status: 2, format_status: 1, code_change: 3]
+
+iex> GenServer.behaviour_info(:optional_callbacks)
+[terminate: 2, handle_info: 2, handle_continue: 2, handle_cast: 2,
+ handle_call: 3, format_status: 2, format_status: 1, code_change: 3]
 
 iex> MyImplementation.behaviour_info(:callbacks)
 [process: 1]
 ```
+
+(Real output on 1.20.4. Note how much of `GenServer` is optional — nine
+callbacks declared, eight of them optional, so `use GenServer` requires
+exactly one function from you: `init/1`.)
+
+`behaviour_info/1` is generated from the `@callback` attributes, which is why
+it works identically from an Erlang shell — you can introspect any OTP
+behaviour without loading a single Elixir module.
 
 Optional callbacks — ones the compiler will not demand — must still be
 declared, then marked optional:
@@ -136,19 +157,17 @@ flowchart TD
 | Consolidation | Manual | `Protocol.consolidate/1` (automatic in Mix releases) |
 
 ```elixir
+# Protocol: dispatch happens on the FIRST argument's type.
 defprotocol Serializer do
   def serialize(term)
-  def deserialize(binary)
 end
 
 defimpl Serializer, for: Map do
   def serialize(map), do: Jason.encode!(map)
-  def deserialize(bin), do: Jason.decode!(bin)
 end
 
 defimpl Serializer, for: List do
   def serialize(list), do: Jason.encode!(list)
-  def deserialize(bin), do: Jason.decode!(bin)
 end
 
 # Usage — dispatches on data type:
@@ -156,12 +175,36 @@ Serializer.serialize(%{name: "Alice"})   # Map implementation
 Serializer.serialize([1, 2, 3])          # List implementation
 ```
 
+Note what is *not* here: `deserialize/1`. A protocol dispatches on its first
+argument, so `deserialize(binary)` would dispatch on `BitString` for every
+call, and `defimpl Serializer, for: Map` would never run for it. Decoding has
+no type to dispatch on — the value is still a binary. That is a **behaviour**'s
+job, because the *caller* chooses the implementation module:
+
+```elixir
+defmodule Codec do
+  @callback deserialize(binary()) :: {:ok, term()} | {:error, term()}
+
+  def decode(bin, codec), do: codec.deserialize(bin)
+end
+
+defmodule JSONCodec do
+  @behaviour Codec
+  def deserialize(bin), do: {:ok, Jason.decode!(bin)}
+end
+
+Codec.decode(payload, JSONCodec)
+```
+
+Rule of thumb: protocol when the *data* picks the implementation; behaviour
+when the *caller* or configuration does.
+
 The killer feature vs Erlang patterns: you can extend types you don't own.
 Want JSON serialization for *someone else's* struct? `defimpl` it for their
 type — no wrapper modules, no changes to their code.
 
-Where you'll meet protocols constantly. The Elixir standard library ships
-exactly five (per the Kernel docs) — and you use them daily:
+Where you'll meet protocols constantly. The Elixir standard library ships five
+core protocols — plus `JSON.Encoder` since Elixir 1.18 — and you use them daily:
 
 | Protocol | Powers | Example |
 |----------|--------|---------|
@@ -170,6 +213,7 @@ exactly five (per the Kernel docs) — and you use them daily:
 | `Inspect` | programming-language representation | `inspect(term)`, iex output |
 | `String.Chars` | to-string for humans/machines | `"id: #{id}"` interpolation |
 | `List.Chars` | to-charlist | `to_charlist(term)` |
+| `JSON.Encoder` | encoding for the built-in `JSON` module (1.18+) | `JSON.encode!(term)` |
 
 ```elixir
 iex> String.Chars.impl_for(:ok)       # ask which impl handles a value…
@@ -229,8 +273,33 @@ end
 
 The trap: structs with no specific implementation **also** fall through to
 `Any` — so `Size.size(%Payment{})` quietly returns `1` instead of raising.
-Any fallback weakens the "unknown type = bug" signal; reserve it for
-universal semantics, not domain operations.
+Verified, with the impl list printed alongside:
+
+```elixir
+Size.size("abcd")        #=> 4          BitString impl
+Size.size(:atom)         #=> 1          falls through to Any
+Size.size(%Payment{})    #=> 1          ALSO falls through — the trap
+
+Size.impl_for("x")       #=> Size.BitString
+Size.impl_for(%Payment{}) #=> Size.Any
+```
+
+Any fallback weakens the "unknown type = bug" signal; reserve it for universal
+semantics, not domain operations.
+
+Worth knowing since it looks like a trap but is not: a struct does **not**
+dispatch to `for: Map`. Give that a shot and the compiler stops you, because
+`Describe.describe(%Payment{})` has no matching impl and the checker knows:
+
+```text
+warning: incompatible types given to Describe.describe/1:
+    but expected a type that implements the Describe protocol.
+    You either passed the wrong value or you forgot to implement the protocol.
+```
+
+Structs get their own protocol identity (`%Payment{}` ≠ `%{__struct__: ...}`),
+so `for: Map` is genuinely safe. Write `defimpl Describe, for: Payment`
+instead, or use `@derive`.
 
 The same dispatch-on-data idea extends across the ecosystem: Nx's
 `Nx.Container` (Ch 17), Phoenix's HTML-safety protocol, JSON encoders — all
@@ -378,9 +447,11 @@ defmodule MyApp.Accounts.User do
   @enforce_keys [:id]
   defstruct [:id, name: "", email: ""]
 
-  # Constructor — the ONLY sanctioned way to build one with attrs:
+  # Constructor — the ONLY sanctioned way to build one with attrs.
+  # %__MODULE__{} not %User{}: the struct is MyApp.Accounts.User, and
+  # `%User{}` would compile to a top-level `User` that does not exist.
   def new(id, attrs \\ %{}) do
-    %User{id: id}
+    %__MODULE__{id: id}
     |> struct!(attrs)          # validated update, raises on unknown keys
   end
 
@@ -462,6 +533,24 @@ Task.await(task)                     #=> 5050
 # Supervised task that survives caller crashes:
 {:ok, sup} = Task.Supervisor.start_link(name: MyApp.TaskSup)
 Task.Supervisor.async_nolink(MyApp.TaskSup, fn -> :expensive_work end)
+
+# Registry: name a process by an arbitrary key (gproc-style lookup).
+{:ok, _} = Registry.start_link(keys: :unique, name: MyApp.Reg)
+Registry.register(MyApp.Reg, "user:1", nil)        # register *this* process
+{:via, Registry, {MyApp.Reg, "user:1"}}             # hand that as a GenServer name
+GenServer.whereis({:via, Registry, {MyApp.Reg, "user:1"}})  #=> pid of the owner
+```
+
+For processes created on demand rather than at boot, pair `Registry` with
+`DynamicSupervisor` — same pattern as Ch 24 §24.4, where `start_child/2`
+takes an `:id` you choose:
+
+```elixir
+{:ok, pid} =
+  DynamicSupervisor.start_child(
+    MyApp.SessionSup,
+    Supervisor.child_spec({MyApp.Session, session_id}, id: session_id)
+  )
 ```
 
 > **From Erlang you know:** these are thin, well-documented wrappers over
@@ -508,6 +597,12 @@ raising fun blocks everyone — and a raise kills the agent, exactly like a
 crashing `handle_call` kills a `gen_server`:
 
 ```elixir
+defmodule MyApp.Counter do
+  use Agent
+
+  def start_link(init), do: Agent.start_link(fn -> init end, name: __MODULE__)
+end
+
 {:ok, _} = Supervisor.start_link([{MyApp.Counter, 42}], strategy: :one_for_one)
 Agent.get(MyApp.Counter, & &1)                #=> 42
 try do
@@ -535,6 +630,9 @@ defmodule MyApp.Counter do
   def value, do: Agent.get(__MODULE__, & &1)
 end
 ```
+
+(`start_link/1` above is defined once in §5.5.1 — shown again here only to
+keep the wrapper complete.)
 
 | Need | Reach for |
 |------|-----------|
@@ -609,6 +707,9 @@ handling (§28.4's `retry: :transient`) even at `max_concurrency: 1`.
   `__using__` injection works, when to write your own
 - [GenServer docs](https://hexdocs.pm/gen_server/GenServer.html) — read the
   client/server call trace diagrams; they'll feel like home
+- [Erlang Design Principles: behaviours](https://www.erlang.org/doc/system/design_principles/des_princ.html)
+  — the rationale behind `@callback`, from the language's own designers; it
+  answers "why isn't dispatch dynamic" better than any Elixir-specific doc
 - Exercise idea: implement the same "pluggable serializer" twice — once as a
   behaviour with two modules, once as a protocol with two impls — then note
   which version made the *caller's* life easier and why

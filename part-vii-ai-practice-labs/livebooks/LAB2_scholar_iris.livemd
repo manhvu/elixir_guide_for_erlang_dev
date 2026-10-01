@@ -2,8 +2,7 @@
 
 ## Section
 
-A companion to **Chapter 32 — Lab: Classical ML with Scholar**. Not every
-problem needs a neural network. Scholar — traditional ML compiled through
+Not every problem needs a neural network. Scholar — traditional ML compiled through
 the same Nx/EXLA stack — handles the bread-and-butter work of production
 ML: scaling, logistic regression, k-NN, clustering, dimensionality
 reduction. This lab walks the full lifecycle on the 150-row iris flower

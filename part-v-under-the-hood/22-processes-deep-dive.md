@@ -96,12 +96,13 @@ This is the same trap you know from Erlang: never selective-receive against
 a busy mailbox. The standard avoidance patterns, which Elixir libraries
 encode for you:
 
-- **Unique reference, tightly scoped.** Generate a ref immediately before
-  the receive and match it. The compiler recognizes this shape (`ref =
-  make_ref()` directly followed by a `receive` on `^ref`) and emits a
-  *receive mark*, letting the search skip everything already queued when the
-  ref existed. This optimization is why request/response stays cheap even
-  with deep mailboxes:
+- **Unique reference, tightly scoped.** Generate a ref, send the request,
+  then match the ref in the receive. The compiler recognizes this shape and
+  emits a *receive mark*, letting the search skip everything already queued
+  when the ref existed. The ref must be created and bound before the message
+  carrying it is sent — but it does **not** have to be the line immediately
+  above the `receive`; the intervening `send` is normal and still optimizes.
+  This is why request/response stays cheap even with deep mailboxes:
 
 ```elixir
 ref = make_ref()
@@ -136,10 +137,12 @@ flush()   # iex helper — drains and prints each message
 
 ## 22.3 Termination and Exit Reasons
 
-A process terminates when its function returns (only possible for the
-top-level `spawn/1` fun), raises, calls `exit/1`, or receives a lethal exit
-signal. The *reason* attached to the termination is load-bearing: it decides
-how links behave (25.4) and how supervisors react (Ch 24).
+A process terminates when its **initial function** returns, raises, calls
+`exit/1`, or receives a lethal exit signal. "Initial" is the operative word:
+any spawned process — `spawn/1` fun or `spawn/3` MFA — dies when that first
+entry point returns. Later returns from functions it called are ordinary
+returns. The *reason* attached to the termination is load-bearing: it decides
+how links behave (22.4) and how supervisors react (Ch 24).
 
 | Exit reason | Meaning | Typical source |
 |-------------|---------|----------------|
@@ -170,7 +173,7 @@ flowchart TD
     R --> D["terminated<br/>reason attached"]
     A --> D
     KL --> D
-    D -.->|"exit signal fan-out<br/>to all linked processes"| L["link propagation<br/>rules in 25.4"]
+    D -.->|"exit signal fan-out<br/>to all linked processes"| L["link propagation<br/>rules in §22.4"]
 ```
 
 ## 22.4 Links and Exit Signals
@@ -251,6 +254,32 @@ end
 
 This asymmetry is why clients monitor servers (`GenServer.call` does exactly
 this — Ch 23) while servers link to their children's supervisor (Ch 24).
+
+### One OTP 24+ Detail: Aliases
+
+The `ref` + `monitor` protocol above is the *mental model* every Erlang
+developer already has, and it remains correct. Since OTP 24 the runtime adds
+one more thing on top, and you should know it exists even if you never write
+it by hand:
+
+```elixir
+alias = :erlang.alias([:reply])
+send(server, {:"$gen_call", {self(), alias}, request})
+receive do
+  {^alias, reply} -> reply     # only THIS request's reply matches
+end
+```
+
+An **alias** is a reference-like token scoped to the receiver that gets
+deactivated when the reply arrives. What that buys: a stale reply cannot be
+confused with a fresh one, and `demonitor(ref, [:flush])` is no longer
+needed to clean up — the alias deactivates itself. `GenServer.call/3` uses
+this internally on OTP 24+, so when you read `:gen_server` source you will
+see `{self(), alias}` where older tutorials showed `{self(), ref}`.
+
+Nothing in this chapter depends on it. But "monitor + ref is the whole
+protocol" is no longer literally true, and a reader who goes to the OTP
+source deserves the explanation. Ch 23 §23.3 shows the caller's side.
 
 ## 22.5 Naming Processes
 

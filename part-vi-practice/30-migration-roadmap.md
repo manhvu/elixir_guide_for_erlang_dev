@@ -50,7 +50,7 @@ an Elixir binary compiled against a different OTP than the one on `$PATH`.
 - [ ] Translated module compiles under `mix compile`
 - [ ] Can pattern-match a struct in a function head
 - [ ] Can explain what `^` (pin) changes versus a plain variable match (Ch 25)
-- [ ] Know when `"abc"` is a binary vs `'abc'` a charlist
+- [ ] Know when `"abc"` is a binary vs `~c"abc"` a charlist
 
 ### The Translation Drill, Side by Side
 
@@ -122,7 +122,7 @@ same disease, better tooling.
 - [ ] Can explain protocol-vs-behaviour choice in one sentence
 - [ ] Comfortable reading macro-generated Phoenix/Ecto code without panic
 
-## Phase 4 — Web (Weeks 4)
+## Phase 4 — Web (Week 4)
 
 **Goal:** ship a real-time feature (Ch 10).
 
@@ -151,7 +151,7 @@ Work through the code in order, evaluating every block in your notebook:
 | 3 | Ch 20 §20.2–20.10 | HF models: text/vision/audio/embeddings |
 | 4 | [Bumblebee example Livebooks](https://github.com/elixir-nx/bumblebee/tree/main/examples) | end-to-end community recipes |
 
-Round out the week with Scholar (Ch 13 §13.4) — `Scholar.Cluster.KMeans.fit/3`
+Round out the week with Scholar (Ch 13 §13.4) — `Scholar.Cluster.KMeans.fit/2`
 on synthetic blobs takes five minutes and proves traditional ML shares the
 same tensors and backends.
 
@@ -216,7 +216,7 @@ Each checkpoint is observable — collect the evidence, don't self-certify:
 | Pitfall | Fix |
 |---------|-----|
 | Expecting bound vars to compare in patterns (Erlang reflex) | Elixir rebinds; use `^var` to compare (Ch 25) |
-| Treating `"str"` as charlist | Strings are binaries; charlists are `'str'` or `~c"str"` |
+| Treating `"str"` as charlist | Strings are binaries; charlists are `~c"str"` (`'str'` is deprecated since 1.17) |
 | Expecting `10 / 4` to be integer division | `/` always returns floats; use `div/2`, `rem/2` (Ch 02) |
 | Using `=` where you mean exact equality | `==` is numeric-loose; `===` is the match-exact one (`1 === 1.0` is false) |
 | Fighting the pipe style | Data-last argument order enables `\|>`; adopt it |
@@ -224,7 +224,7 @@ Each checkpoint is observable — collect the evidence, don't self-certify:
 | Skipping `mix format` | It's canonical; enable in CI |
 | Reaching for Redis for queues/jobs | Postgres-backed Oban usually suffices |
 | Double-encoding JSON with Req | Pass maps to `json:`; don't pre-call `Jason.encode!` (Ch 28) |
-| Assuming `unless` is fine | Deprecated — prefer `if not` / explicit `case` |
+| Assuming `unless` is fine | Soft-deprecated in 1.18 (no warning emitted) — prefer `if not` / explicit `case`; `unless ... else` is the confusing case |
 | Using EMLX for Bumblebee notebooks | EXLA required today (Ch 18) |
 | Expecting ORM-style implicitness | Ecto changesets are explicit by design |
 
@@ -288,7 +288,7 @@ Rule of thumb: never migrate data you cannot unmigrate, and ship dark
 - Ch 02 §2.6 — the Erlang↔Elixir keyword map, plus checkpoint drills per chapter
 - Ch 07 §7.3 — the gradual-typing sandbox recipe (`typing_demo`)
 - Ch 21 §21.3 — the production serving blueprint (`mnist_phoenix`, assembled)
-- Part V (Ch 22–25) — deep dives to keep at hand when drills get real:
+- Ch 22–25 (Part V) — deep dives to keep at hand when drills get real:
   processes & signals, GenServer's call protocol, supervisor strategies and
   restart budgets, pattern-matching execution rules
 

@@ -76,7 +76,8 @@ Nx.Serving.batched_run(:mnist_classifier, Nx.Batch.concatenate([image]))
 
 Client-side streaming decouples submitting work from consuming results —
 wrap a serving and `run/2` returns a lazy stream of `{:batch, output,
-metadata}` events:
+metadata}` events. (Hook messages, when enabled, appear as
+`{hook_name, payload}` in the same stream, so match those separately.)
 
 ```elixir
 streaming = Nx.Serving.streaming(serving)
@@ -88,6 +89,10 @@ for {:batch, output, _metadata} <- stream do
 end
 ```
 
+The stream is consumed **in the calling process** — nothing polls in the
+background. If you hand it to a `Task` and drop the reply, nothing renders
+the output.
+
 Built for token-by-token LLM output (Ch 20's `stream: true`) and any
 generation long enough that partial results keep callers alive.
 
@@ -97,19 +102,66 @@ generation long enough that partial results keep callers alive.
 | `serving` | `%Nx.Serving{}` from `jit/2` or Bumblebee |
 | `batch_size` / `batch_timeout` | batching window knobs |
 
-Lifecycle and back-pressure are pure OTP. The supervised serving process
-receives `batched_run/2` calls synchronously: while it executes a batch,
-later callers simply wait in its mailbox — **the BEAM queue is the
-admission control**. There is no hidden worker pool to tune; scale by adding
-named servings (per model variant or tenant) and let routing spread load.
-Shutdown honors supervisor semantics — give the child a sensible `shutdown`
-value so in-flight batches drain on deploy.
+Lifecycle is pure OTP. The supervised serving process receives `batched_run/2`
+calls synchronously: while it executes a batch, later callers wait in its
+mailbox. There is no hidden worker pool to tune; scale by adding named
+servings (per model variant or tenant) and let routing spread load. Shutdown
+honors supervisor semantics — give the child a sensible `shutdown` value so
+in-flight batches drain on deploy.
+
+**An unbounded mailbox is buffering, not admission control.** Callers queue,
+they are not rejected; under a burst the queue grows until the BEAM runs out
+of memory, and `GenServer.call`'s timeout becomes your only backpressure —
+which surfaces to users as a 500, not a 503. Bound concurrency *at the
+caller*, where you can still do something about it:
+
+```elixir
+# in the controller — batched_run/3 has no timeout option; bound the wait here
+task = Task.async(fn -> Nx.Serving.batched_run(:mnist_classifier, batch) end)
+
+case Task.yield(task, 2_000) || Task.shutdown(task, :brutal_kill) do
+  {:ok, results} -> json(conn, %{prediction: results})
+  nil -> conn |> put_status(:service_unavailable) |> json(%{error: "busy"})
+end
+```
+
+A semaphore in front of the serving (Ch 26's pattern) bounds the in-flight
+count; the caller-side timeout above plus a 503 is the honest alternative.
+Pick one deliberately — the queue depth is not a policy.
 
 Telemetry: `[:nx, :serving, :execute]`, `[:nx, :serving, :preprocessing]`,
-`[:nx, :serving, :postprocessing]` (span events with `:start`/`:stop`
-suffixes carrying `duration`) — attach handlers for dashboards. Multiple
-models = multiple named servings.
-Scale horizontally behind a load balancer.
+`[:nx, :serving, :postprocessing]` — span events with `:start`/`:stop`
+variants carrying `duration` (in **native** units). Attach to the `:stop`
+events:
+
+```elixir
+:telemetry.attach_many(
+  "mnist-serving",
+  [
+    [:nx, :serving, :execute, :stop],
+    [:nx, :serving, :preprocessing, :stop],
+    [:nx, :serving, :postprocessing, :stop]
+  ],
+  fn event, measurements, _metadata, _config ->
+    ms = System.convert_time_unit(measurements.duration, :native, :microsecond)
+    Logger.info("#{inspect(event)} #{ms}µs")
+  end,
+  nil
+)
+```
+
+There is no `[:nx, :serving, :latency]` event — if you want a latency chart,
+derive one from `:execute, :stop` with a `Telemetry.Metrics.summary`.
+
+Two scaling options this section has not covered yet, both relevant on
+real fleets:
+
+- **`partitions: true`** spreads a serving across multiple devices, and
+  `Nx.Serving.batched_run/3` can route to whichever node in the cluster
+  holds the serving — every node must run the same Nx version.
+- Scale horizontally behind a load balancer: one serving per node, sticky
+  or hash-routed, with weights pinned per node (Ch 09 §9.6 covers rolling
+  weights out).
 
 ## 21.3 Case Study: A Production MNIST Serving App
 
@@ -188,50 +240,122 @@ Plus JSON metadata (`saved_at`) alongside.
 **`ML.ServingManager`** — GenServer owning the lifecycle:
 
 ```elixir
-def init(_opts) do
-  Nx.default_backend(EMLX.Backend)   # ← change per platform here
+# config/runtime.exs — the backend is selected ONCE, for the whole node
+config :nx, :default_backend, EXLA.Backend
 
+# lib/mnist_phoenix/ml/serving_manager.ex
+def init(_opts) do
+  # NO Nx.default_backend/1 here. It is process-local: setting it in this
+  # GenServer's init does NOT reach the Nx.Serving partition workers, which
+  # are separate processes doing the actual tensor work. Ch 18 §18.3 has the
+  # four setters and their scopes.
   case load_model_and_start_serving() do
     {:ok, model, params} -> {:ok, %{model: model, params: params, serving_started: true}}
-    {:error, reason} -> {:ok, %{model: nil, serving_started: false}}  # degrade, don't crash boot
+    {:error, _reason} -> {:ok, %{model: nil, serving_started: false}}  # degrade, don't crash boot
   end
 end
 ```
 
+("Degrade, don't crash boot" is the right call here *and* wrong for most
+supervisors. Serving is the app's reason to exist, so you may prefer a
+failed start — decide per app, and be deliberate either way.)
+
 Also handles `:status` calls and `{:retrain, opts}` — retraining can happen
 live without restarting the endpoint.
 
-**`ML.Serving`** — starts the batched serving and exposes typed entry points:
+**`ML.Serving`** — starts the batched serving, decodes the wire format, and
+exposes typed entry points. The `curl` above posts base64; nothing decodes it
+yet, and that glue is the part you always end up writing:
 
 ```elixir
 @serving_name :mnist_classifier
 @batch_size 32
 @batch_timeout 5
 
+# The controller hands a base64 string; tensors must never come from JSON.
+defp decode_image!(%{"image" => b64}) when is_binary(b64) do
+  b64
+  |> Base.decode64!()
+  |> Nx.from_binary(:u8)
+  |> Nx.reshape({1, 784})
+  |> Nx.as_type(:f32)
+  |> Nx.divide(255)
+end
+
+# ...and the response goes back out as labels + confidence, never raw logits.
+defp encode_prediction(logits) do
+  %{label: Nx.to_number(Nx.argmax(logits, axis: 1)),
+    confidence: logits |> Nx.exp() |> Nx.sum(axis: 1) |> Nx.to_flat_list()}
+end
+```
+
+Then the serving itself:
+
+```elixir
 def start_serving(model, params) do
   predict_fn = Model.build_predict_fn(model)
   serving_params = Nx.backend_copy(params, Nx.BinaryBackend)
 
-  serving_fn = fn _batch_key, opts ->
-    Nx.Defn.jit(fn batch -> predict_fn.(serving_params, batch) end, opts)
-  end
-
+  # Nx.Serving.jit/2 IS `new/1` with the jit wrapper already applied —
+  # do not call new/1 on its result.
   {:ok, _} =
-    serving_fn
-    |> Nx.Serving.new()
+    Nx.Serving.jit(fn batch -> predict_fn.(serving_params, batch) end)
     |> Nx.Serving.process_options(batch_size: @batch_size, batch_timeout: @batch_timeout)
     |> then(&Nx.Serving.start_link(name: @serving_name, serving: &1))
 
   {:ok, params}
 end
-
-def predict_single(image), do: image |> predict_single_output() |> Nx.argmax()
-def predict_batch(images),
-  do: Nx.Serving.batched_run(@serving_name, Nx.Batch.concatenate([images])) |> Nx.argmax(axis: 1)
 ```
 
-Shape validation lives at the boundary (`ensure_batch_dim/1` accepts `{784}`
-or `{_, 784}` and raises otherwise).
+The callback passed to `Nx.Serving.jit/1` takes one argument — the
+`%Nx.Batch{}` — and `jit/2` is literally `new(fn opts -> Nx.Defn.jit(fun, opts) end)`.
+Do not re-wrap its result with `new/1`; that expects a *function*, not an
+`%Nx.Serving{}`.
+
+The batch-keyed form `Nx.Serving.new(fn key, opts -> ... end)` is only worth
+the extra indirection once you actually produce keys with `Nx.Batch.key/2`
+and declare `batch_keys:` in `process_options` (see `Nx.Serving`'s docs for
+the two-key example). Without a key producer, the batch key is dead
+complexity — and Bumblebee does pass keys, which is why its path hits that
+EMLX incompatibility in Ch 18.
+
+**Serving input is a `%Nx.Batch{}`, not a tensor.** That is why every caller
+goes through `Nx.Batch.concatenate/1` — it adds the batch axis and marks the
+structure as batched:
+
+```elixir
+def predict_single(image) do
+  image
+  |> ensure_batch_dim()                                       # {784} → {1, 784}
+  |> then(&Nx.Batch.concatenate([&1]))
+  |> Nx.Serving.batched_run(@serving_name)
+  |> Nx.argmax(axis: 1)
+  |> Nx.to_number()
+end
+
+def predict_batch(images) do
+  images
+  |> ensure_batch_dim()
+  |> then(&Nx.Batch.concatenate([&1]))
+  |> Nx.Serving.batched_run(@serving_name)
+  |> Nx.argmax(axis: 1)
+  |> Nx.to_flat_list()
+end
+
+# Shape validation lives at the boundary — and it is only useful if the
+# helper actually exists. Here it is:
+defp ensure_batch_dim(t) when is_struct(t, Nx.Tensor) do
+  case Nx.rank(t) do
+    1 -> Nx.new_axis(t, 0)      # {784} → {1, 784}
+    2 -> t                      # already {B, 784}
+    r -> raise ArgumentError, "expected {784} or {B, 784}, rank #{r}"
+  end
+end
+```
+
+Without that guard a single image arrives as `{784}`, the model's first
+`Nx.dot` broadcasts against a weight matrix expecting a batch dim, and you
+get a shape error 200ms downstream instead of a clear message at the edge.
 
 **`Mix.Tasks.Mnist.Train` / `Mnist.Retrain`** — ops tasks wrapping the same
 modules:
@@ -289,8 +413,10 @@ Deployment notes specific to EXLA-based releases:
   it — first-boot downloads are an outage waiting to happen.
 - Container memory must cover weights + activations + BEAM heap; watch RSS
   under load, not just at idle.
-- Keep backend selection in one place (here, `ServingManager.init/1`) so a
-  platform swap is reviewable as a one-line diff.
+- Keep backend selection in one place — `config/runtime.exs`, or
+  `Nx.global_default_backend/1` for a notebook. **Not** a GenServer `init/1`:
+  `Nx.default_backend/1` is process-local and would not reach the serving
+  workers (Ch 18 §18.3).
 
 ## 21.4 A Reviewer's Checklist for Inference Services
 
@@ -322,10 +448,10 @@ an API, production AI stops feeling special.
 - Build the §21.3 blueprint yourself, then break one piece on purpose
   (delete a model file) to watch graceful degradation work
 - [Telemetry guide](https://hexdocs.pm/telemetry/) — wire
-  `[:nx, :serving, :latency]` into a LiveDashboard chart
+  `[:nx, :serving, :execute, :stop]` into a LiveDashboard chart
 - Exercise idea: add a probabilities endpoint to your blueprint app — return
   all ten logits after softmax instead of only the argmax digit
-- Practice Labs: [Chapter 34 — Fashion-MNIST CNN](../part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd) and [Chapter 36 — Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) — train-then-serve discipline
+- Practice Labs: [Lab 4 — Fashion-MNIST CNN](../part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd) and [Lab 6 — Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) — train-then-serve discipline
   and multi-model serving on all-new examples
 
 ## Checkpoint
@@ -338,9 +464,13 @@ an API, production AI stops feeling special.
 
 1. `run/2` executes inline (own single batch); `batched_run/2` goes through
    the registered serving process and joins other concurrent callers' batches.
-2. `MnistPhoenix.ML.ServingManager.init/1` (`Nx.default_backend/1`).
+2. `config/runtime.exs` (`config :nx, :default_backend, EXLA.Backend`).
 3. Define its serving under a new name in `ML.Serving`, add it to the
    supervision children (or ServingManager), call `batched_run(OtherName, ...)`.
 </details>
 
 **Next:** [Chapter 28 — LLM Integration & Agents](../part-vi-practice/28-llm-integration-and-agents.md)
+— skipping Part V (Ch 22–27) because the AI track goes straight to agents.
+If you want the OTP mechanics under the hood before that, detour to
+[Chapter 22 — Processes](../part-v-under-the-hood/22-processes-deep-dive.md)
+through [Chapter 27 — Debugging & Tracing](../part-v-under-the-hood/27-debugging-and-tracing.md).

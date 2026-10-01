@@ -5,7 +5,7 @@ The single most important architectural idea in Numerical Elixir:
 > **The Nx API describes the computation (what). The backend decides how it
 > is executed (how).**
 
-## 17.1 The Layered Architecture
+## 18.1 The Layered Architecture
 
 ```mermaid
 flowchart TD
@@ -46,14 +46,23 @@ own intra-op thread pools beneath that. Your processes stay responsive while
 native threads burn underneath: the Port/NIF discipline, applied to
 accelerators.
 
-## 17.2 Backend Comparison
+## 18.2 Backend Comparison
 
 | Backend | Target | Status | Best For |
 |---------|--------|--------|----------|
 | `Nx.BinaryBackend` (default) | CPU, pure Elixir | Stable | Prototyping, small tensors, CI |
 | `EXLA` | XLA → CPU/GPU/TPU | Stable | Production ML, large models |
 | `EMLX` | MLX → Apple Silicon GPU | Active | Mac development |
-| TorchScript | PyTorch | Emerging | PyTorch model compat |
+| `Torchx` | LibTorch → CPU/CUDA | Stable | PyTorch interop, CUDA where EXLA is awkward |
+
+`TorchScript` is **not** an Nx backend — it is PyTorch's serialization format,
+so it appears nowhere in this table. The LibTorch backend is `Torchx`
+(hex `torchx`, configured via `LIBTORCH_TARGET`).
+
+For **ONNX** models inherited from a Python team, the answer is neither of
+these: use `Ortex` to run the ONNX graph plus `Nx.Serving` to batch it
+(Ch 21). That combination is the practical path for an Erlang shop taking
+delivery of ONNX artifacts.
 
 Speed: BinaryBackend is the ~1x baseline; EXLA/EMLX typically deliver
 10–100x on real workloads.
@@ -72,11 +81,26 @@ The interpreter re-traces on every call — slow, but intermediates survive
 exactly where a compiler would fuse them away. Prototype there; compile
 once the numbers look right.
 
-## 17.3 Configuration
+## 18.3 Configuration
+
+Four setters, and picking the wrong one is the classic "works in `iex`, fails
+in Livebook / fails in the release" bug. They differ in scope:
+
+| Call | Scope | Use for |
+|------|-------|---------|
+| `Nx.default_backend(EXLA.Backend)` | **this process only** | quick per-process demos |
+| `Nx.global_default_backend(EXLA.Backend)` | global VM state | Livebooks and IEx |
+| `Nx.Defn.default_options(compiler: EXLA)` | this process | setting a compiler without a backend |
+| `config :nx, :default_backend, EXLA.Backend` | release config | production |
+
+A `GenServer` calling `Nx.default_backend/1` in its `init/1` sets the backend
+for *that process only* — every other process, including `Nx.Serving`
+partitions and `Task`s, is unaffected. This is the single most important row
+in the table; Ch 21 revisits it where it bites in production.
 
 ```elixir
-# Global default
-Nx.default_backend(EXLA.Backend)
+# Livebook / IEx — global, so other spawned processes inherit it
+Nx.global_default_backend(EXLA.Backend)
 
 # Per tensor
 x = Nx.tensor([1, 2, 3], backend: EXLA.Backend)
@@ -84,31 +108,48 @@ x = Nx.tensor([1, 2, 3], backend: EXLA.Backend)
 # JIT-compile a defn for a specific compiler (cached)
 fun = Nx.Defn.jit(&MyModule.my_fn/1, compiler: EXLA)
 
-# Pre-compile against a fixed template
-# compiled = Nx.Defn.compile(&MyModule.my_fn/1, [Nx.template({3}, :s64)], compiler: EXLA)
+# Pre-compile against a fixed template — for a hot loop called repeatedly
+compiled = Nx.Defn.compile(&MyModule.my_fn/1, [Nx.template({3}, :s64)], compiler: EXLA)
 
-# Default compiler options process-wide
+# Default compiler options, process-wide
 Nx.Defn.default_options(compiler: EXLA, client: :host)   # :cuda on NVIDIA boxes
 ```
 
-EXLA-specific knobs arrive as compiler options plus application config.
+Confirm the machine actually has the device you expect, before debugging
+anything else. `EXLA.Client.get_supported_platforms/0` lists the platforms
+XLA registered, and probing by allocating confirms a client initializes:
+
+```elixir
+# does a CUDA client even initialize?
+t = Nx.tensor([1.0, 2.0], backend: {EXLA.Backend, client: :cuda})
+```
+
+On a host-only build this raises, and the error names the problem exactly:
+
+```text
+Could not find registered platform with name: "cuda".
+Available platform names are: Host
+```
+
+That message is the diagnostic — it tells you the build lacks a GPU runtime,
+so nothing in your Elixir code will fix it. `EXLA.Client.get_supported_platforms/0`
+returns the same platform list without allocating a tensor.
+
 Clients map names to platforms/devices and are declared up front:
 
 ```elixir
-config :exla, clients: [
-  host: [platform: :host, preallocate: false],
-  cuda: [platform: :cuda]
-]
-
 Nx.Defn.jit(&MyModule.my_fn/1, compiler: EXLA, client: :cuda)
 ```
 
 Environment variables tune the native runtime rather than Elixir code:
-`EXLA_TARGET=cuda` selects a GPU-enabled runtime at dependency-compile time,
-and `XLA_FLAGS` passes raw XLA flags through. Both belong in Dockerfiles
-and CI scripts more than in Livebooks.
+`XLA_TARGET=cuda` selects a GPU-enabled runtime at **dependency-compile
+time** — set it before `mix deps.compile`, not just before `mix compile`. In
+Docker that means an `ARG`/`ENV` in the build stage, and you must also bake
+the downloaded XLA archive into the final image. `XLA_FLAGS` passes raw XLA
+flags through. Both belong in Dockerfiles and CI scripts more than in
+Livebooks.
 
-## 17.4 EXLA — XLA Under the BEAM
+## 18.4 EXLA — XLA Under the BEAM
 
 EXLA wraps **XLA** (Accelerated Linear Algebra — Google's compiler behind
 TensorFlow/JAX):
@@ -170,7 +211,7 @@ Two advanced terms you will meet in XLA documentation, defined briefly:
   devices. Nx exposes early sharding support; park it until a single
   accelerator genuinely limits you.
 
-## 17.5 EMLX — Apple Silicon via MLX
+## 18.5 EMLX — Apple Silicon via MLX
 
 EMLX targets Apple's MLX framework, built around unified memory (no copying
 between CPU and GPU):
@@ -195,17 +236,25 @@ share pages between CPU and GPU. Fewer copies, faster dev-loop iteration —
 at the cost of a runtime that only exists on Apple Silicon, so keep the
 deploy target independent of the dev box.
 
-## 17.6 Compatibility Warnings (Read Before Mixing)
+## 18.6 Compatibility Warnings (Read Before Mixing)
 
-- `emlx 0.4.x` is incompatible with `nx 0.13` + `bumblebee` (Bumblebee passes
-  a `batch_keys` option EMLX doesn't support). For Bumblebee notebooks use
-  `EXLA.Backend` — it also works on macOS, CPU by default.
-- Rule of thumb:
-  - Bumblebee / Nx.Serving workloads → **EXLA**
-  - Plain Nx/defn exploration on Apple Silicon → **EMLX** fine
-  - Deterministic debugging/CI → **BinaryBackend**
+> **Verified 2026-08 against nx 0.13.1 / emlx 0.4.1 / bumblebee 0.7.1.**
+> This combination is a moving target — re-check before you hit it.
+>
+> `emlx 0.4.x` was incompatible with `nx 0.13` + `bumblebee`: Bumblebee passes
+> a `batch_keys` option EMLX did not support, and running a serving raised
+> `** (ArgumentError) ... batch_keys`. **Diagnosis:** the error names
+> `batch_keys`, and it appears only under EMLX — swap to `EXLA.Backend` (which
+> works on macOS, CPU by default). Plain Nx/`defn` on Apple Silicon → EMLX is
+> fine.
 
-## 17.7 The Architectural Payoff
+Rule of thumb:
+
+- Bumblebee / `Nx.Serving` workloads → **EXLA**
+- Plain Nx/defn exploration on Apple Silicon → **EMLX** fine
+- Deterministic debugging/CI → **BinaryBackend**
+
+## 18.7 The Architectural Payoff
 
 ```mermaid
 flowchart TD
@@ -219,12 +268,14 @@ flowchart TD
 This is the same boundary discipline as calling into a Port/NIF from Erlang —
 now applied to accelerators.
 
-## 17.8 A Benchmarking Harness
+## 18.8 A Benchmarking Harness
 
 Opinions about backends deserve measurements. Benchee makes the comparison
 one command deep:
 
 ```elixir
+Mix.install([{:nx, "~> 0.13"}, {:exla, "~> 0.13"}, {:benchee, "~> 1.4"}])
+
 defmodule Bench do
   import Nx.Defn
 
@@ -235,23 +286,37 @@ defmodule Bench do
   end
 end
 
-input = Nx.Random.normal(Nx.Random.key(1), 0.0, 1.0, shape: {1024, 1024})
+input = Nx.Random.normal(Nx.Random.key(1), shape: {1024, 1024})
+jit = Nx.Defn.jit(&Bench.softmax/1, compiler: EXLA)   # compile ONCE, outside the loop
+
+# Move the input onto the device first. Otherwise the "exla" closure JITs
+# over a Binary tensor and every call pays a host→device copy — you are
+# measuring the transfer, not the kernel.
+exla_input = Nx.backend_transfer(input, EXLA.Backend)
+
+# warm up: the first call of a JITed closure includes compilation
+Bench.softmax(input)
+jit.(exla_input)
 
 Benchee.run(
   %{
     "binary" => fn -> Bench.softmax(input) end,
-    "exla"   => fn -> Nx.Defn.jit(&Bench.softmax/1, compiler: EXLA).(input) end
+    "exla" => fn -> jit.(exla_input) end
   },
   time: 5,
   memory_time: 2
 )
 ```
 
-Reading the report with Erlang eyes: the binary backend's memory column
-materializes every intermediate; the EXLA entry allocates once and hides a
-one-off compile inside its first samples. Warm up before measuring, and pin
-shapes — a benchmark that varies shapes benchmarks the compiler, not the
-kernel.
+Reading the report with Erlang eyes:
+
+- The binary backend's memory column materializes every intermediate; EXLA
+  allocates once.
+- **`memory_time` measures BEAM heap, not device memory.** It says nothing
+  about GPU VRAM. For VRAM, use `EXLA` client statistics or your accelerator's
+  own profiler.
+- Warm up before measuring, and pin shapes — a benchmark that varies shapes
+  benchmarks the compiler, not the kernel.
 
 ## Explore More
 
@@ -266,7 +331,7 @@ kernel.
 - Exercise idea: run the §18.4 demo with `Nx.Defn.Evaluator`, then EXLA, and
   compare timings on `{32, 784}×{784, 256}` — then change batch size and
   watch the recompile happen in the logs
-- Practice Lab: [Chapter 31 — Nx Optimization](../part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd)
+- Practice Lab: [Lab 1 — Nx Optimization](../part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd)
   — BinaryBackend vs EXLA benchmarked with Benchee on new examples
 
 ## Checkpoint

@@ -15,11 +15,22 @@ Mix.install([
   {:req, "~> 0.7"}
 ])
 
-Nx.default_backend(EXLA.Backend)   # required for Bumblebee (see Ch 18 warning)
+# EXLA, always (see the compatibility note below)
+Nx.global_default_backend(EXLA.Backend)
 ```
 
-> `EMLX.Backend` is currently incompatible with Bumblebee + Nx 0.13 — use
-> EXLA even on macOS (CPU by default).
+> **Compatibility, verified 2026-08 against nx 0.13.1 / emlx 0.4.1 /
+> bumblebee 0.7.1 — re-check before trusting it.** `emlx 0.4.x` was
+> incompatible with Bumblebee on Nx 0.13: running a serving raised
+> `** (ArgumentError) ... batch_keys`, because Bumblebee passes a
+> `batch_keys` option EMLX did not support. **Diagnosis:** an error naming
+> `batch_keys`, under EMLX only. **Fallback:** `EXLA.Backend`, which works
+> on macOS CPU by default. Plain Nx/`defn` on Apple Silicon → EMLX is fine;
+> this restriction is about Bumblebee's serving path only.
+
+Use `global_default_backend/1` here, not `Nx.default_backend/1`: Bumblebee
+loads and runs models in processes it starts itself, and a process-local
+setting would not reach them (Ch 18 §18.3 spells out the four scopes).
 
 What happens under the hood for every recipe below:
 
@@ -50,9 +61,37 @@ must match those the weights were trained against — mismatched pairs degrade
 silently, no exception raised.
 
 Downloads cache under the OS user-cache directory (`~/.cache/bumblebee` on
-Linux; override with `config :bumblebee, :cache_dir`). First load fetches
+Linux; override with `BUMBLEBEE_CACHE_DIR`). First load fetches
 and verifies; later loads reuse. Deployments point the cache at a mounted
 volume and pre-warm it during image build so nodes start inference-ready.
+
+Budget the disk. Realistic cache sizes, so you size a volume instead of
+discovering it at deploy time: `bart-large-mnli` 1.6GB, a ViT 330MB,
+`whisper-small` 466MB, Stable Diffusion 4GB+. Mount, don't layer.
+
+Gated models (Llama, Mistral and friends) need a token:
+
+```elixir
+{:ok, info} = Bumblebee.load_model({:hf, "meta-llama/Llama-3.2-1B",
+                                    auth_token: System.fetch_env!("HF_TOKEN")})
+```
+
+Pass it explicitly, as above — Bumblebee does not read a token from the
+environment itself. Without one you get a 401 with no useful map — that is
+the tell.
+
+Two load options worth knowing before you hit VRAM limits:
+
+```elixir
+{:ok, info} = Bumblebee.load_model({:hf, repo}, type: :bf16)          # halve memory
+{:ok, info} = Bumblebee.load_model({:hf, repo}, backend: EXLA.Backend)
+```
+
+`type: :bf16` trades a little precision for roughly half the weights in
+memory — usually the right move for a single-GPU box.
+
+What Bumblebee does not do: no text-to-speech, and no training (that is
+Ch 19/Axon). It is an inference library with a very wide model zoo.
 
 ## 20.2 Text Classification (BERT)
 
@@ -71,7 +110,12 @@ Nx.Serving.run(serving, "This movie was absolutely amazing!")
 ```
 
 **Tokenizer gotcha** repeats across repos (NER, QA): when a fine-tuned repo
-has no `tokenizer.json`, pull the tokenizer from its base model.
+has no `tokenizer.json`, pull the tokenizer from its base model. How to
+detect it: `Bumblebee.load_tokenizer/1` on the fine-tuned repo raises while
+loading the tokenizer (or you see an empty/garbled vocabulary). The base
+repo ships the same WordPiece/SentencePiece architecture, so swapping the
+repo id fixes it. Check the repo's file listing on the HF Hub first — it is
+one page load versus a confusing runtime error.
 
 Mechanically, `text_classification/3` compiles tokenize → DistilBERT forward
 pass → softmax over the sentiment head. Treat scores as confidence, not
@@ -114,7 +158,7 @@ gen_config =
   Bumblebee.configure(gen_config,
     max_new_tokens: 100,
     temperature: 0.7,
-    top_k: 50
+    strategy: %{type: :multinomial_sampling, top_k: 50}
   )
 
 serving =
@@ -128,24 +172,24 @@ Nx.Serving.run(serving, "The future of Elixir and the BEAM is")
 | Parameter | Default | Meaning |
 |-----------|---------|---------|
 | `max_new_tokens` | 20 | Generation length |
-| `temperature` | 1.0 | Sampling temperature (0 = greedy) |
-| `top_k` / `top_p` | 50 / 1.0 | Truncation sampling |
-| `repetition_penalty` | 1.0 | Discourage loops |
+| `temperature` | nil | Sampling temperature (sampling only) |
+| `strategy` | `%{type: :greedy_search}` | Decoding method |
+| `no_repeat_ngram_length` | nil | Ban repeated n-grams |
 
 Why config-not-opts: decoding strategy is part of the compiled autoregressive
 loop (`for step in 1..max_new_tokens: logits → filter → sample → append`).
 
-Strategies, mapped to knobs:
+Strategies live in the `strategy` map:
 
-- **Greedy** (low/no temperature): argmax per step — deterministic, loop-
-  prone; `repetition_penalty` breaks the loops.
-- **Sampling**: `temperature` sharpens or flattens the distribution; `top_k`
-  truncates to the k likeliest tokens; `top_p` keeps the smallest prefix set
-  whose probabilities sum past p. Temperature 0.7 + top_p 0.9 is a common
-  baseline.
-- **Beam search** (`num_beams`): maintains competing candidate sequences —
-  higher quality for summarization/translation at roughly beams-times the
-  compute. Overkill for chat-style continuation.
+- **Greedy** (`%{type: :greedy_search}`, the default): argmax per step —
+  deterministic, loop-prone; `no_repeat_ngram_length` breaks the loops.
+- **Sampling** (`%{type: :multinomial_sampling, top_k: ..., top_p: ...}`):
+  `temperature` sharpens or flattens the distribution; `top_k` truncates to
+  the k likeliest tokens; `top_p` keeps the smallest prefix set whose
+  probabilities sum past p. Temperature 0.7 + top_p 0.9 is a common baseline.
+- **Contrastive search** (`%{type: :contrastive_search, top_k: 4, alpha: 0.6}`):
+  deterministic and higher quality at a few times the compute. Bumblebee has
+  no beam-search strategy.
 
 In interactive settings perceived latency dominates user judgment, which is
 why streaming (next) usually matters more than decoding refinements.
@@ -156,12 +200,19 @@ why streaming (next) usually matters more than decoding refinements.
 serving =
   Bumblebee.Text.generation(model_info, tokenizer, gen_config,
     stream: true,
+    # client: is EXLA's device selector (Ch 18 §18.3) — :cuda on a GPU box.
+    # Same knob as Nx.Defn.default_options(client: ...)
     defn_options: [compiler: EXLA, client: :host]
   )
 
 # run/2 now returns a lazy Stream — one chunk per token/step,
 # each carrying the cumulative text so far:
 stream_result = Nx.Serving.run(serving, prompt)
+
+# look at ONE chunk before wiring anything to a browser — this confirms
+# whether you receive cumulative text or deltas, and the exact key set:
+IO.inspect(hd(Enum.take(stream_result, 1)))
+
 Enum.each(stream_result, fn chunk ->
   [%{text: partial}] = chunk.results
   IO.write(partial)
@@ -240,9 +291,9 @@ Nx.Serving.run(serving, "Apple Inc. is based in Cupertino, California.")
 #                 %{label: "LOC", phrase: "Cupertino"}, ...]}
 ```
 
-Aggregation strategies: `:simple` (per-token), `:same` (merge consecutive
-same-label subwords — the usual NER choice), plus `:first`, `:max`,
-`:average`.
+Aggregation strategies: `nil` (per-token), `:same` (merge consecutive
+same-label subwords — the usual NER choice), plus `:word_first`,
+`:word_average`, `:word_max`.
 
 Why aggregation exists: WordPiece splits "Cupertino" into subword tokens,
 each scored independently. `:same` stitches consecutive same-label subwords
@@ -288,9 +339,15 @@ results = Nx.Serving.run(serving, texts)             # 384-dim each
 embeddings = Nx.stack(Enum.map(results, & &1.embedding))   # {3, 384}
 
 [%{embedding: query_emb}] = Nx.Serving.run(serving, ["How does Elixir handle concurrency?"])
-scores = Nx.dot(embeddings, Nx.transpose(query_emb)) |> Nx.to_flat_list()
+scores = Nx.dot(embeddings, query_emb) |> Nx.to_flat_list()   #=> {3}
 # pick argmax — L2-normalized so dot product == cosine similarity
 ```
+
+Note the shape on that dot: `embeddings` is `{3, 384}` and `query_emb` is
+`{384}`, so `Nx.dot/2` contracts the last axis against the first and yields
+`{3}` — one score per document. `Nx.transpose/1` on a rank-1 tensor is the
+identity, so wrapping `query_emb` in it would look meaningful and change
+nothing.
 
 (`output_attribute: :hidden_state` is needed because the default pooled state
 is already rank-2; you must pool from rank-3 token states.)
@@ -301,7 +358,7 @@ A ranking helper, boring on purpose:
 defmodule SemanticSearch do
   def top_k(query_embedding, doc_embeddings, k \\ 3) do
     doc_embeddings
-    |> Nx.dot(Nx.transpose(query_embedding))  # scores in [-1, 1]
+    |> Nx.dot(query_embedding)   # {n, dim} · {dim} → {n}
     |> Nx.to_flat_list()
     |> Enum.with_index()
     |> Enum.sort(:desc)
@@ -372,7 +429,7 @@ recompile per mismatch.
 | Sentiment | `distilbert-base-uncased-finetuned-sst-2-english` | 250MB |
 | Zero-shot | `facebook/bart-large-mnli` | 1.6GB |
 | Generation | `openai-community/gpt2-medium` | 1.5GB |
-| Chat generation | `microsoft/DialoGPT-medium` | 1.5GB |
+| Chat generation | a small instruct model your provider serves (`HF_TOKEN` + `{:hf, repo, auth_token: ...}`) | varies |
 | Image class | `microsoft/resnet-50` | 100MB |
 | Image class | `google/vit-base-patch16-224` | 330MB |
 | Image embed | `openai/clip-vit-base-patch32` | 330MB |
@@ -380,6 +437,7 @@ recompile per mismatch.
 | Speech→text | `openai/whisper-tiny` → `-base` → `-small` | 39/142/466MB |
 | Text embed | `sentence-transformers/all-MiniLM-L6-v2` | 90MB |
 | Text embed | `sentence-transformers/all-mpnet-base-v2` | 420MB |
+| Text embed (retrieval-tuned) | `intfloat/e5-small-v2`, `Qwen/Qwen3-Embedding-0.6B` | 130MB+ |
 | Text-to-image | `stable-diffusion-v1-5/stable-diffusion-v1-5` | 4GB+ |
 
 Browse more: <https://huggingface.co/models?library=bumblebee>
@@ -400,12 +458,18 @@ spectrograms; the decoder emits text tokens autoregressively.
 {:ok, model_info} = Bumblebee.load_model({:hf, "openai/whisper-tiny"})
 {:ok, featurizer} = Bumblebee.load_featurizer({:hf, "openai/whisper-tiny"})
 {:ok, tokenizer}  = Bumblebee.load_tokenizer({:hf, "openai/whisper-tiny"})
+{:ok, generation_config} = Bumblebee.load_generation_config({:hf, "openai/whisper-tiny"})
+
+generation_config =
+  Bumblebee.configure(generation_config, max_new_tokens: 100)
 
 serving =
-  Bumblebee.Audio.speech_to_text(model_info, featurizer, tokenizer,
-    max_new_tokens: 100,
-    num_beams: 5,
-    compile: [batch_size: 1, sequence_length: 300]
+  Bumblebee.Audio.speech_to_text_whisper(model_info, featurizer, tokenizer, generation_config,
+    # `compile:` accepts only `:batch_size` for Whisper. The featurizer sizes
+    # each chunk to 30s of audio (`encoder_max_positions` is 1500, doubled by
+    # Whisper's 2× conv frontend), and longer input is chunked internally.
+    # There is no per-chunk `sequence_length` knob to raise.
+    compile: [batch_size: 1]
   )
 ```
 
@@ -437,7 +501,7 @@ Practice notes:
 - Exercise idea: build a tiny semantic search over your own notes using
   §20.7's embedding serving plus a brute-force dot-product ranking — then
   swap in pgvector once it works
-- Practice Labs: [Chapter 36 — Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) and [Chapter 35 — Character-Level LSTM](../part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) — new E5/cross-encoder/NER and generation
+- Practice Labs: [Lab 6 — Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) and [Lab 5 — Character-Level LSTM](../part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) — new E5/cross-encoder/NER and generation
   examples
 
 ## Checkpoint

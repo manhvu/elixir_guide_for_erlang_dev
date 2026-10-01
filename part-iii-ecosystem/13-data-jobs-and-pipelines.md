@@ -46,12 +46,29 @@ end
 |> Oban.insert()
 ```
 
+> **String keys.** You enqueued an atom-keyed map, but jobs are serialized to
+> JSON before they hit the database — so `perform/1` receives
+> `%{"doc_id" => 42}`. That is why the pattern above matches `"doc_id"`. Pick
+> one convention deliberately: either match string keys in every worker
+> (realistic), or enqueue with string keys (`%{"doc_id" => 42}`) so what you
+> write is what you match.
+
 > **From Erlang you know:** the worker is an ordinary supervised process.
 > `perform/1` returning `{:error, _}` is just a structured way of letting the
 > supervisor/retry machinery decide what happens next — let-it-crash with an
 > audit trail in Postgres.
 
-Install once in your supervision tree: `{Oban, queues: [default: 10]}` —
+Install once in your supervision tree. Note `repo:` — Oban requires it and
+will not boot without it:
+
+```elixir
+# lib/my_app/application.ex
+children = [
+  MyApp.Repo,
+  {Oban, repo: MyApp.Repo, queues: [default: 10, reports: 2]}
+]
+```
+
 and yes, that option list is a keyword list like any other (Ch 02 §2.7).
 
 ### Unique Jobs, Cron, and Scheduling
@@ -77,7 +94,7 @@ end
 |> Oban.insert()
 
 # recurring jobs come from the cron plugin, configured at startup:
-{Oban, queues: [default: 10, reports: 2],
+{Oban, repo: MyApp.Repo, queues: [default: 10, reports: 2],
  plugins: [{Oban.Plugins.Cron,
             crontab: [{"0 2 * * *", MyApp.Workers.NightlyRollup}]}]}
 ```
@@ -109,14 +126,17 @@ across processes, the same accounting you'd hand-write with `gen_stage`'s
 Erlang port if there were one.
 
 ```elixir
+# deps: {:broadway_kafka, "~> 0.7"}
 defmodule MyPipeline do
   use Broadway
 
   def start_link(_opts) do
     Broadway.start_link(__MODULE__,
       name: __MODULE__,
-      producers: [
-        default: [module: {OffBroadway.Kafka.Producer, topic: "events"}]
+      producer: [
+        module:
+          {BroadwayKafka.Producer,
+           hosts: [localhost: 9092], group_id: "demo", topics: ["events"]}
       ],
       processors: [default: [concurrency: System.schedulers_online() * 2]],
       batchers: [default: [batch_size: 100, batch_timeout: 50]]
@@ -137,6 +157,25 @@ end
 Reading the options as architecture: `processors` parallelize per-message
 work (validation, enrichment); `batchers` amortize expensive I/O over groups
 (bulk inserts). Backpressure flows automatically — no manual accounting.
+
+The other half of Broadway is the `handle_failed/2` callback, and it is where
+the broker differences bite:
+
+```elixir
+@impl true
+def handle_failed(messages, _ctx) do
+  # Called with the messages that failed; you must return them (possibly
+  # updated). Persist them here if you want to retry later — BroadwayKafka
+  # always commits offsets, so a failure it does not handle is gone.
+  Enum.each(messages, &persist_failure/1)
+  messages
+end
+```
+
+The callback is optional, but without it a failed batch is only logged and
+acknowledged. It must return the same list of messages it received; use
+`Broadway.Message.configure_ack/2` if you need to change how each one is
+acknowledged. Design for the weakest broker guarantee you support.
 
 ### Hand-Rolling GenStage: Demand Made Concrete
 
@@ -241,7 +280,7 @@ Polars-backed DataFrames for Elixir. Fully runnable in Livebook with
 `Mix.install([{:explorer, "~> 0.12"}])`:
 
 ```elixir
-iex> alias Explorer.DataFrame, as: DF
+iex> require Explorer.DataFrame, as: DF
 iex> alias Explorer.Series, as: S
 
 iex> df = DF.new(name: ["ada", "grace", "alan"], age: [36, 45, 41])
@@ -253,7 +292,19 @@ iex> df |> DF.filter(age > 40) |> DF.pull(:name)
   string ["grace", "alan"]
 >
 
-iex> DF.summarise(df, mean_age: mean(age))
+iex> df |> DF.summarise(mean_age: S.mean(age))
+```
+
+The query macros import the `Explorer.Series` operations, so inside
+`DF.filter`/`DF.summarise` both `mean(age)` and `S.mean(age)` resolve `age`
+to the column. Outside a query you hold a real series and call
+`S.mean(df["age"])` directly. Use `col/1` for a column name that is not a
+valid identifier:
+
+```elixir
+df
+|> DF.group_by(:city)
+|> DF.summarise(mean_age: mean(col("age")))
 ```
 
 Mental model: `DataFrame`/`Series` operations describe transformations;
@@ -313,9 +364,42 @@ labels = Scholar.Cluster.KMeans.predict(model, x)
 |---------------|-----------|
 | `Scholar.Cluster` | K-means, DBSCAN |
 | `Scholar.Linear` | linear/logistic regression |
-| `Scholar.Tree` / `Scholar.Forest` | decision trees, random forests |
 | `Scholar.Metrics.Classification` | accuracy, precision/recall/F1, ROC-AUC |
 | `Scholar.Preprocessing` | scalers, PCA, encoding |
+
+Pin your Scholar version and check the module list before writing the call —
+coverage is narrower than scikit-learn's (there is no decision-tree or
+random-forest module) and the mix is more spread out than the table suggests.
+Treat this table as "what families exist", not "what functions exist".
+
+### The One You Will Ask About: Flow
+
+The most common question from Erlang developers choosing among these is
+"what about in-VM parallelism without a broker?" That is
+[`Flow`](https://hexdocs.pm/flow/), and it is a third answer to the same
+question Oban and Broadway answer:
+
+```elixir
+# Flow: data-parallel word count across cores, no broker
+"big.log"
+|> File.stream!()
+|> Flow.from_enumerable()
+|> Flow.partition(stages: System.schedulers_online())
+|> Flow.map(&String.trim/1)
+|> Flow.reduce(fn -> %{} end, fn line, acc ->
+  Map.update(acc, line, 1, &(&1 + 1))
+end)
+|> Enum.to_list()
+```
+
+| | Oban | Broadway | Flow |
+|---|---|---|---|
+| Moves work… | through Postgres | through a broker | through the VM |
+| Durability | Postgres-backed | broker acks | none — crash loses it |
+| Use when | jobs must survive restart | external producers/consumers | a batch fits in memory |
+
+Flow has no persistence at all. It is the right tool for a nightly batch that
+can be re-run and the wrong tool for anything a user is waiting on.
 
 The mental slot it fills: when a task is "classic ML" — tabular features,
 a few thousand rows, a metric to report — you no longer reach for Python.

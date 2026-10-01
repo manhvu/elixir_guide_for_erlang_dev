@@ -131,7 +131,7 @@ defmodule MyApp.Accounts.User do
   schema "users" do                       # ← table name ("users" in the DB)
     field :name, :string                  # column :name, TEXT NOT NULL? no —
     field :email, :string                 #   nullability is YOUR choice below
-    field :age, :integer, virtual: false
+    field :age, :integer
 
     has_many :posts, MyApp.Blog.Post      # association: users.id = posts.user_id
     timestamps()                          # inserted_at / updated_at columns
@@ -247,6 +247,28 @@ end
 (`put_password_hash/1` only fires when every prior validator passed — and
 `Bcrypt.hash_pwd_salt/1` comes from `bcrypt_elixir`.)
 
+The verification side has a security requirement that is easy to miss,
+because it *looks* like an optimization rather than a defense:
+
+```elixir
+def valid_password?(%User{password_hash: hash}, password)
+    when is_binary(hash) and byte_size(password) > 0 do
+  Bcrypt.verify_pass(password, hash)
+end
+
+def valid_password?(_, _) do
+  # Runs the same bcrypt work against a dummy hash, so a missing user takes
+  # the same time as a wrong password — otherwise response latency
+  # enumerates your accounts.
+  Bcrypt.no_user_verify()
+  false
+end
+```
+
+Without that second clause, "user not found" returns in microseconds and "wrong
+password" takes ~100ms of bcrypt work. The timing difference is a
+user-enumeration oracle, which is why `no_user_verify/0` exists.
+
 Custom rules are one-function validators: read the change, return the
 changeset or attach an error.
 
@@ -303,6 +325,16 @@ adults_named = from u in base, where: ilike(u.name, ^"%#{prefix}%")
 MyApp.Repo.all(adults_named)
 ```
 
+Two portability notes: `ilike/2` compiles on **Postgres only** — MySQL and
+SQLite need `like/2` with manual case folding. And never interpolate raw
+user input into the pattern: `"%#{prefix}%"` lets a `%` or `_` from the user
+widen the match. Escape them:
+
+```elixir
+prefix = prefix |> String.replace(["%", "_"], fn c -> "\\#{c}" end)
+from u in User, where: ilike(u.name, ^"%#{prefix}%")
+```
+
 The `^` **pin operator** binds runtime values safely — parameterized under
 the hood, immune to injection, exactly like prepared-statement placeholders
 in `odbc`:
@@ -321,10 +353,15 @@ def search(opts) do
   User
   |> where([u], u.age >= ^(opts[:min_age] || 0))
   |> then(fn q -> if opts[:verified], do: where(q, [u], u.verified), else: q end)
-  |> limit(opts[:limit] || 20)
+  |> limit(^(opts[:limit] || 20))   # ← the pin matters here
   |> MyApp.Repo.all()
 end
 ```
+
+Every value crossing into the query needs `^`. `limit(opts[:limit] || 20)`
+without the pin is not "unpinned dynamic value" — it is an
+`Ecto.Query.CompileError` at compile time, because the macro would otherwise
+treat the map access as query AST rather than as a parameter.
 
 ### Dynamic, Subqueries, and Window Functions
 
@@ -333,7 +370,7 @@ runtime with `Ecto.Dynamic`:
 
 ```elixir
 filters =
-  Enum.reduce(opts, true, fn
+  Enum.reduce(opts, dynamic(true), fn
     {:min_age, age}, dyn -> dynamic([u], u.age >= ^age and ^dyn)
     {:verified, true}, dyn -> dynamic([u], u.verified and ^dyn)
     _, dyn -> dyn
@@ -382,6 +419,46 @@ flowchart LR
     BAD["loop over 100 posts<br/>each calls fetch_author"] ===|">100 queries"| TRAP["N+1 trap<br/>(ORMs hide this;<br/>Ecto makes it impossible by default)"]
     GOOD["preload: :author<br/>once"] ---|">exactly 2 queries"| OK["constant query count"]
 ```
+
+### Six More Calls You Will Need Immediately
+
+These are the ones every Erlang dev reaches for and then has to look up:
+
+```elixir
+# nested writes — insert/update parent and children in one transaction
+Repo.transaction(fn ->
+  post = Repo.insert!(post_changeset)
+  Repo.insert_all!(Tag, tags_for(post))
+end)
+
+# cast_assoc vs put_assoc: cast_* takes user params through the changeset
+# (validated); put_* takes already-built structs (trusted).
+#   cast_assoc(changeset, :comments, params)      # validate
+#   put_assoc(changeset, :comments, [%Comment{}])  # insert as-is
+
+# enum-typed field, validated against the DB's CREATE TYPE
+field :status, Ecto.Enum, values: [:draft, :published, :archived]
+
+# streaming a large table without holding it all in memory
+Repo.transaction(fn ->
+  Repo.stream(query, max_rows: 10_000) |> Enum.each(&process/1)
+end)
+
+# row lock inside a transaction — SELECT ... FOR UPDATE
+Repo.transaction(fn ->
+  {:ok, account} = Repo.one(from a in Account, where: a.id == ^id, lock: "FOR UPDATE")
+  Repo.update!(account_changeset)
+end)
+
+# ask the planner what it will actually do (Postgres/MySQL)
+{result, _} = Repo.with_log(fn -> Repo.all(query) end)
+```
+
+`Repo.transaction/1` is a function with a real transaction around it, so
+`Repo.stream` and `lock:` only behave as documented inside one — outside, each
+`Repo.*` call is its own implicit transaction on a pooled connection. That is
+also why a `stream` outside a transaction can hand you two different
+connection snapshots.
 
 ### Many-to-Many with join_through
 
@@ -489,6 +566,10 @@ MyApp.Repo.insert!(
   conflict_target: :slug
 )
 
+# simplest valid form — SET a column to a literal value:
+MyApp.Repo.insert(changeset, on_conflict: [set: [name: "unknown"]],
+                          conflict_target: :email)
+
 # read-back variant — return the surviving row:
 {:ok, user} =
   MyApp.Repo.insert(changeset,
@@ -498,9 +579,17 @@ MyApp.Repo.insert!(
   )
 ```
 
-`on_conflict: :nothing` ignores duplicates; passing a query (as with `inc`)
-executes it in the same statement — the compare-and-swap your Mnesia
-transactions did by hand, delegated to the database where it belongs.
+`:on_conflict` accepts `:raise`, `:nothing`, `{:replace, fields}`, a keyword
+list of update instructions such as `[set: …]` or `[inc: …]`, or an
+`Ecto.Query` built with `update:`. The keyword form covers simple updates;
+reach for the query form when the update needs more than a single
+instruction. All of it executes in the same statement — the
+compare-and-swap your Mnesia transactions did by hand, delegated to the
+database where it belongs.
+
+`conflict_target` must match a unique index (see `unique_index/3` above).
+Without one the database raises a constraint error rather than taking the
+branch you intended.
 
 ### Data Migrations Are Separate Beasts
 
@@ -533,8 +622,25 @@ not one giant `UPDATE` holding locks for minutes.
 > Mix.install([{:ecto_sql, "~> 3.12"}, {:exqlite, "~> 0.16"}])
 > ```
 >
-> Define a Repo pointing at `"ecto_sqlite3:///:memory:"`, run a migration,
-> and you have a complete throwaway database in about ten lines.
+Define a Repo and run a migration. The exqlite adapter takes a **filename**,
+not a URL — `":memory:"` is the whole value:
+>
+> ```elixir
+> defmodule MyApp.Repo do
+>   use Ecto.Repo, otp_app: :my_app, adapter: Ecto.Adapters.SQLite3
+> end
+>
+> # config/config.exs (Livebook: Config.put/3 or a config.exs)
+> config :my_app, MyApp.Repo, database: ":memory:"
+>
+> {:ok, pid} = MyApp.Repo.start_link()
+> Ecto.Migrator.run(MyApp.Repo, [{1, "create users", fn repo ->
+>     Ecto.Adapters.SQL.query!(repo, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)")
+> end}], :up, all: true, log: false)
+> ```
+>
+> That is the complete throwaway database: an adapter module, a config key,
+> a started Repo, and a migration.
 
 ## 11.7 Contexts: The Public API of Your Domain
 
@@ -587,7 +693,9 @@ Multi.new()
   repo.insert(Preference.changeset(%Preference{}, %{user_id: user.id}))
 end)
 |> Multi.run(:audit, fn _repo, %{user: user} ->
-  {:ok, AuditLog.record!("signup", user.id)}
+  # non-bang: a bang version raises, which aborts the caller's process and
+  # loses the {:error, step, value} naming that Multi exists to give you
+  AuditLog.record("signup", user.id)
 end)
 |> MyApp.Repo.transaction()
 #=> {:ok, %{user: %User{}, prefs: %Preference{}, audit: %AuditLog{}}}
@@ -622,7 +730,13 @@ defmodule MyApp.AccountsTest do
     assert {:ok, %User{id: id}} = Accounts.register_user(%{
              "name" => "Ada", "email" => "ada@example.com"
            })
-    assert {:ok, _} = Accounts.get_verified_user_by_email("ada@example.com")
+
+    # No account is verified by registration, so this returns :not_found —
+    # which is the assertion you want. Flip it to {:ok, _} only after adding
+    # a verification step to the context.
+    assert {:error, :not_found} = Accounts.get_verified_user_by_email("ada@example.com")
+
+    assert {:ok, %User{id: ^id}} = Accounts.get_user_by_email("ada@example.com")
   end
 
   test "rejects duplicate email" do
@@ -667,10 +781,21 @@ classic failure modes map directly:
 | Passes alone, fails in suite | data leaked across async tests | unique emails per test |
 | Nested Task hangs | child waits on parent's connection | allow *before* spawning |
 
-`Ecto.Adapters.SQL.Sandbox.allow(owner, parent, allowed)` grants a specific
-pid access — explicit capability passing, familiar discipline from Erlang
-process bookkeeping. For non-async suites, generated apps call
-`Ecto.Adapters.SQL.Sandbox.mode(Repo, {:shared, self()})` in
+The signature is `Sandbox.allow(repo, parent, allow, opts \\ [])` — the
+**repo** comes first, and `allow` is the pid being granted access:
+
+```elixir
+# in the parent test process, BEFORE spawning:
+Ecto.Adapters.SQL.Sandbox.allow(MyApp.Repo, self(), worker_pid)
+```
+
+`allow/3` is `allow/4` with an empty opts list; `parent` must already have
+checked out a connection or you get `:not_found`. That ordering rule is the
+whole reason for the "allow *before* spawning" row in the table — explicit
+capability passing, familiar discipline from Erlang process bookkeeping.
+
+Non-async suites skip all of this and call
+`Ecto.Adapters.SQL.Sandbox.mode(MyApp.Repo, {:shared, self()})` in
 `test_helper.exs`, sharing the owner with every process of that test.
 
 ## 11.9 From Erlang You Know: Ecto ↔ Mnesia
@@ -681,7 +806,8 @@ process bookkeeping. For non-async suites, generated apps call
 | Transaction | `mnesia:transaction/1` | implicit per `Repo.*` call; `Ecto.Multi` for composed ones |
 | Consistency checks | hand-written guards | changeset validators + DB constraints |
 | Cross-node | distributed tables | rely on Postgres replication |
-| Dirty reads | `dirty_read` (fast, unsafe) | `Repo.all` outside transaction — but pooling handles safety |
+| Dirty reads | `dirty_read/1` (fast, unsafe) | no direct equivalent — issue raw SQL, and understand you have left Ecto's guarantees |
+| Isolation levels | `mnesia:activity/3` kind (`transaction` vs `dirty`) | `Repo.transaction/2, isolation: :serializable` etc. — set explicitly, same idea |
 
 Mnesia stays available from Elixir (`:mnesia...`) — some systems pair both:
 Mnesia for hot ephemeral state, Ecto/Postgres for durable relational data.

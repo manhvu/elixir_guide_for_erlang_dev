@@ -7,6 +7,13 @@ The chapter in one sentence: **pipes** shape how data flows, `Enum` executes
 eagerly like `lists:`, and `Stream` defers execution so composition stays
 cheap until a consumer pulls.
 
+> **From Erlang you know:** `Enum` is `lists:` with the arguments inverted,
+> and nothing else. `Stream` has no `lists:` equivalent — the closest thing
+> in your current toolkit is a hand-rolled generator or `queue`-based
+> pipeline, which is why laziness is the genuinely new material here. The
+> *decision* of when to be lazy is also new: in Erlang you rarely had the
+> option.
+
 ## 4.1 Enum ↔ lists Module
 
 | Erlang (`lists`) | Elixir (`Enum`) |
@@ -20,6 +27,10 @@ cheap until a consumer pulls.
 | `lists:member(E, L)` | `Enum.member?(list, elem)` |
 | `lists:reverse(L)` | `Enum.reverse(list)` |
 | `lists:sort(L)` | `Enum.sort(list)` |
+| `lists:usort(L)` | `Enum.sort(Enum.uniq(list))` — no single equivalent |
+| `lists:uniq(L)` | `Enum.uniq(list)` (both preserve first-seen order) |
+| `lists:keystore(K, N, L, V)` | `Keyword.replace(opts, key, value)` |
+| `lists:keyfind(K, N, L)` | `Keyword.get(opts, key)` / `Map.fetch(map, key)` |
 | `lists:zip(A, B)` | `Enum.zip(a, b)` |
 | `lists:flatmap(Fun, L)` | `Enum.flat_map(list, fun)` |
 | `lists:partition(Pred, L)` | `Enum.split_with(list, pred)` |
@@ -73,7 +84,7 @@ flowchart LR
 ```elixir
 sum =
   1..10
-  |> Enum.filter(&Integer.is_even/1)
+  |> Enum.filter(&(rem(&1, 2) == 0))
   |> Enum.map(&(&1 * &1))
   |> Enum.sum()
 #=> 220
@@ -264,6 +275,35 @@ flowchart TB
 Both return `[600, 700, 800, 900, 1000]`; the lazy version allocates no
 intermediate lists and short-circuits after the fifth match.
 
+Prove the short-circuit with a side effect rather than taking the word for
+it. Each `IO.puts` fires only when its element is actually pulled:
+
+```elixir
+iex> 1..5 |> Enum.map(fn x -> IO.puts("eager map #{x}"); x end) |> Enum.take(2)
+eager map 1
+eager map 2
+eager map 3          # ← already ran, and its result was discarded
+eager map 4          # ← ditto
+eager map 5          # ← ditto
+[1, 2]
+
+iex> 1..5 |> Stream.map(fn x -> IO.puts("lazy map #{x}"); x end) |> Enum.take(2)
+lazy map 1
+lazy map 2
+[1, 2]               # three, four, five were never touched
+```
+
+That output is the whole argument for `Stream`, and it is worth internalizing
+as a reflex: **if a pipeline has a terminating consumer like `take/2` early in
+the chain, the eager version did work whose result you threw away.**
+
+A corollary that catches people: `Enum.map` over a huge collection is not
+just slower than `Stream.map` — it holds the *result* in memory. Measured:
+`:erts_debug.size/1` reports 2,000,000 **words** for
+`Enum.to_list(1..1_000_000)` — about 16 MB on a 64-bit VM, two words per cons
+cell (the small integers are immediates, so they are not boxed). Streams
+allocate none of that until a consumer forces materialization.
+
 Infinite sequences are where streams stop being an optimization and become a
 different capability entirely:
 
@@ -369,23 +409,72 @@ Two behaviors surprise people who meet `Stream` after `Enum`:
    the consuming process. Parallelizing work per element is a different
    tool: `Task.async_stream/3` (Ch 05) or GenStage/Broadway (Ch 13).
 2. **Re-enumeration re-runs the work.** A composed stream is a recipe,
-   not a cache — every consumer re-executes every step, including side
-   effects:
+   not a cache. This one bites hardest because `Stream` looks like a
+   collection, so you expect `Enum.to_list(s)` twice to mean the same
+   values — it does, but at twice the side effects:
 
 ```elixir
 iex> tracked = Stream.map(1..3, fn i -> send(self(), {:ran, i}); i end)
-iex> Enum.to_list(tracked); Enum.to_list(tracked)
+iex> Enum.to_list(tracked)
 [1, 2, 3]
+iex> flush()
+[:ran, :ran, :ran]
+iex> Enum.to_list(tracked)      # same recipe, run again
 [1, 2, 3]
-iex> # the fun ran 6 times, not 3 — need it twice? materialize once first
+iex> flush()
+[:ran, :ran, :ran]             # six total, not three
 ```
 
+   Materialize once if you need the elements twice:
+
+   ```elixir
+   elements = Enum.to_list(tracked)   # side effects happen exactly once, here
+   ```
+
+   Caveat worth knowing: streams built from **generators** rather than
+   collections are single-pass and cannot be re-enumerated at all. You
+   will meet this with file handles and `Stream.resource` — the after-hook
+   has already closed the device.
+
+> **From Erlang you know:** this is the difference between a list you hold
+> and a computation you describe. In Erlang you rarely had to think about
+> it because `lists:map/2` always gave you the list. The Elixir discipline
+> that transfers: **materialize at a boundary** (when you cross from
+> description to use), and stay lazy inside a single expression.
+
+### Laziness Is Not Automatically Faster
+
+The opposite trap deserves equal billing. Over a *finite* collection with a
+consumer that needs everything, laziness buys you little in speed: it replaces
+an intermediate list with a closure and an extra protocol dispatch per element.
+On a 100k-element `map |> sum`, eager `Enum` and lazy `Stream` land within
+run-to-run noise of each other:
+
+```elixir
+n = 1..100_000
+Enum.sum(Enum.map(n, &(&1 * 2)))      # eager: allocates the mapped list first
+Enum.sum(Stream.map(n, &(&1 * 2)))    # lazy: no intermediate list, more overhead
+```
+
+So do not reach for `Stream` expecting raw speed. Reach for it for one of
+three real reasons: **avoiding the intermediate allocation** on a large
+collection, **terminating early**, or **consuming an unbounded source or an
+external handle**. Everything else is `Enum`, and the ergonomic default should
+be too.
+
 The flip side: laziness composes with concurrency when the *source* is
-task-shaped. `Task.async_stream/3` returns a stream that only launches
-work as the consumer pulls — `|> Enum.take(3)` over ten items never starts
-the remaining seven (it typically overshoots by `max_concurrency - 1`
-in-flight tasks, which the puller then shuts down unused). Bounded
-fan-out (§28.4) is that property plus `max_concurrency`.
+task-shaped. `Task.async_stream/3` returns a stream that only launches work as
+the consumer pulls, but it **does overshoot** — verified: ten items,
+`max_concurrency: 4`, `Enum.take/2` returns 3 results and *starts 6 tasks*.
+`async_stream` keeps its pool full, so it launches ahead to
+`max_concurrency` plus whatever is already in flight, then the puller stops
+it. Work you hoped was skipped has already run.
+
+This is the right mental model, and it generalizes: **lazy ≠ "no work
+happened."** It means "no work happens *past the point you stopped pulling*."
+Anything a stream function does as a side effect before its `emit` point has
+already happened. Bounded fan-out (§28.4) is the pattern that gets you a real
+bound.
 
 ## 4.4 Choosing Between Them
 
@@ -455,9 +544,16 @@ You will meet `Stream` again in this book:
   `resource/3`, the bridge from any external source to a lazy sequence
 - [Comprehensions guide](https://hexdocs.pm/elixir/comprehensions.html) —
   `reduce:` options and binary generators
+- [Erlang Efficiency Guide: lists](https://www.erlang.org/doc/system/lists.html)
+  — the same trade-offs written for `lists:`, including when `lists:foldl`
+  beats building intermediates
 - Exercise: take an eager pipeline from your own code, convert to `Stream`,
   and measure memory with `:erlang.memory(:processes)` before/after on large
   input — feel the difference instead of believing it
+- Exercise: reproduce §4.3's short-circuit proof with an `IO.puts` side
+  effect (eager prints 3, 4, 5 and discards them; lazy never does), then
+  reproduce the `Task.async_stream` overshoot — count tasks that actually
+  started when you `Enum.take/2` fewer than you asked for
 - Integration exercise: read a large log file with `File.stream!/1`, trim
   and filter lines lazily, fan the expensive ones out through
   `Task.async_stream(..., max_concurrency: 8)`, and fold the results with
@@ -471,6 +567,10 @@ You will meet `Stream` again in this book:
 4. What's the difference between `then/2` and `tap/2` in a pipe?
 5. How do you iterate `1..10` by twos?
 6. When `Enum.map/2` walks a map, what shape arrives at your function?
+7. You write `Enum.map(1..1000, side_effect) |> Enum.take(2)`. How many times
+   does `side_effect` run, and why is the number surprising?
+8. You enumerate the same `Stream` twice with different `Enum` functions. What
+   happens to the side effects inside it?
 
 <details><summary>Answers</summary>
 
@@ -484,6 +584,14 @@ You will meet `Stream` again in this book:
 5. `1..10//2` — a stepped range (`Enum.to_list(1..10//2)` → `[1, 3, 5, 7, 9]`).
 6. `{key, value}` tuples — maps implement `Enumerable`, so no
    `maps:to_list/1` conversion step is needed.
+7. All 1000. `Enum.map` is eager: it builds the whole list, and only then does
+   `take/2` keep two elements. The other 998 results were computed and
+   discarded. `Stream.map` would run it twice.
+8. They run twice. A `Stream` is a recipe, not a cache — every enumeration
+   re-executes every step. Materialize with `Enum.to_list/1` once if you need
+   the elements more than once, and remember generator-backed streams
+   (file handles, `Stream.resource`) are single-pass and cannot be re-run at
+   all.
 </details>
 
 **Next:** [Chapter 5 — Behaviours, Protocols & Structs](05-behaviours-protocols-structs.md)

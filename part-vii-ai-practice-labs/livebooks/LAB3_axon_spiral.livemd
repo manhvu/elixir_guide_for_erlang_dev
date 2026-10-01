@@ -1,6 +1,5 @@
 # Lab 3 — Axon: Untangling the Two Spirals
 
-A companion to **Chapter 33 — Lab: Axon From Scratch to Trainer**.
 Chapter 19 trained on MNIST, where a linear model already scores ~92%.
 The two-spiral benchmark removes that crutch: two interleaved spirals
 that **no straight line can separate**. This lab makes the relationship

@@ -23,7 +23,7 @@ reason}` messages. When a linked child dies:
    death warrants a restart;
 3. if yes, run the child's `{m, f, args}` again — there is no magic state
    transfer, the new process starts from scratch;
-4. check the restart budget (27.4) — if the policy is being violated too
+4. check the restart budget (24.4) — if the policy is being violated too
    fast, give up and terminate yourself, escalating upward.
 
 That last step is what makes trees honest: a supervisor that cannot keep a
@@ -50,7 +50,7 @@ Every supervised process is described by one map:
 | `:restart` | when to restart — `:permanent`, `:transient`, `:temporary` | `:permanent` |
 | `:shutdown` | grace period on tree shutdown — `:brutal_kill`, ms, `:infinity` | `5_000` |
 | `:type` | `:worker` or `:supervisor` | `:worker` |
-| `:significant` | participates in auto-shutdown (OTP 25+) | `false` |
+| `:significant` | participates in auto-shutdown (OTP 24+) | `false` |
 | `:modules` | for hot-code upgrade analysis | `[module]` |
 
 You rarely write maps by hand. `use GenServer` defines `Stack.child_spec/1`,
@@ -59,16 +59,23 @@ and Elixir offers shorthand forms in the children list:
 ```elixir
 children = [
   Stack,                             # {Stack, []} — default argument []
-  {Stack, [:a]},                     # argument splatted into start_link/1
-  {Stack, [], restart: :temporary}   # spec override on top of the generated one
+  {Stack, [:a]},                     # Stack.start_link([:a]) — ONE arg, a list
+  {Stack, [:b], restart: :temporary} # 3-tuples are NOT specs — this raises
 ]
 ```
 
-Override defaults without touching the module using
-`Supervisor.child_spec/2`:
+`{Stack, []}` passes the empty list as a single argument (`start_link([])`);
+it is not splatted. And a 3-tuple `{Module, Args, Opts}` raises
+`ArgumentError` at supervisor start: the accepted forms are a module, a
+`{module, arg}` tuple, a map, or the 6-element Erlang tuple — a 3-tuple is
+none of them. For overrides, use `Supervisor.child_spec/2`:
 
 ```elixir
-Supervisor.child_spec({Stack, []}, id: :stack_a, restart: :transient)
+children = [
+  Stack,
+  {Stack, [:a]},
+  Supervisor.child_spec({Stack, []}, id: :stack_a, restart: :transient)
+]
 ```
 
 > **From Erlang you know:** these fields map one-to-one onto the tuple
@@ -115,7 +122,7 @@ every start would burn a core spinning. The supervisor therefore budgets
 restarts: by default **3 restarts per 5 seconds** (`max_restarts`,
 `max_seconds`). Exceeding the budget — a *crash loop* — makes the
 supervisor terminate itself with reason `:shutdown`, escalating to its own
-parent (27.1).
+parent (24.1).
 
 ```elixir
 Supervisor.start_link(children,
@@ -167,7 +174,7 @@ Two facts connect directly to Chapter 23's truth table:
   child deaths as messages.
 - A **worker** only gets its graceful `terminate/2` during shutdown if the
   worker traps exits; otherwise the `:shutdown` signal kills it where it
-  stands. Resources needing cleanup set the flag themselves (26.6).
+  stands. Resources needing cleanup set the flag themselves (23.6).
 
 ## 24.7 Wiring Real Trees
 
@@ -218,7 +225,7 @@ Phoenix.PubSub ship internally). Use `:rest_for_one` instead when the
 dependency is ordered but partial: everything *downstream* of the failure
 rebuilt, upstream preserved.
 
-OTP 25+ adds one more tool for trees with "optional" parts: mark children
+OTP 24+ adds one more tool for trees with "optional" parts: mark children
 `:significant` and set the parent's `auto_shutdown` so the tree stops
 cleanly when all significant children end — designed for session-style
 trees that have a natural lifetime.
@@ -248,17 +255,40 @@ end
 iex> MyApp.SessionSup.start_session("user-42")
 #=> {:ok, #PID<0.180.0>}
 
-iex> Supervisor.which_children(MyApp.SessionSup)
-#=> [{#PID<0.180.0>, #PID<0.180.0>, :worker, [MyApp.Session]}]
+iex> DynamicSupervisor.which_children(MyApp.SessionSup)
+#=> [{:undefined, #PID<0.180.0>, :worker, [MyApp.Session]}]
+
+iex> DynamicSupervisor.count_children(MyApp.SessionSup)
+#=> %{active: 1, specs: 1, supervisors: 0, workers: 1}
 ```
+
+Use the `DynamicSupervisor` functions, not `Supervisor.which_children/1` —
+the latter happens to work because `DynamicSupervisor` implements the same
+`:supervisor` calls, but it teaches the wrong module and any child-spec-only
+helper you reach for next will not exist.
 
 Notes that matter:
 
 - The dynamic supervisor itself is a static child of something above it;
   only its *children* are dynamic.
-- `DynamicSupervisor.start_child/2` returns `{:ok, pid}` or
-  `{:error, {:already_started, pid}}` — pair it with a `Registry` keyed by
-  session id to make "one process per entity" enforceable.
+- `start_child/2` returns `{:ok, pid}` or `{:error, {:already_started, pid}}` —
+  but the `already_started` comes from the **child's own** `start_link/1`, not
+  from the spec. If your child registers via `{:via, Registry, ...}` and that
+  key is taken, you get `{:error, {:already_started, pid}}`. A `:id` in the
+  spec does **not** deduplicate: `DynamicSupervisor` permits duplicate ids, so
+  "one process per session" is enforced by the `Registry`, not the supervisor.
+
+  ```elixir
+  case DynamicSupervisor.start_child(
+         MyApp.SessionSup,
+         Supervisor.child_spec({MyApp.Session, session_id}, id: session_id)
+       ) do
+    {:ok, pid} -> {:ok, pid}
+    {:error, {:already_started, pid}} -> {:ok, pid}   # idempotent
+    other -> other
+  end
+  ```
+
 - `Task.Supervisor` is this exact pattern prepackaged for tasks.
 
 > **From Erlang you know:** this is `simple_one_for_one` with the rough
@@ -299,7 +329,7 @@ never killed is an untested component wearing a production name.
 - [Supervisor docs](https://hexdocs.pm/elixir/Supervisor.html) — child spec
   reference and strategy semantics
 - [DynamicSupervisor docs](https://hexdocs.pm/elixir/DynamicSupervisor.html)
-- [`Task.Supervisor`](https://hexdocs/pm/elixir/Task.Supervisor.html) —
+- [`Task.Supervisor`](https://hexdocs.pm/elixir/Task.Supervisor.html) —
   supervised ad-hoc processes without writing any supervisor yourself
 - [OTP Design Principles: Supervision Behaviour](https://www.erlang.org/doc/design_principles/sup_princ.html)
   — the Erlang-side truth, including `supervisor_bridge`
@@ -325,9 +355,12 @@ never killed is an untested component wearing a production name.
 1. Re-runs the child's `{module, function, args}` from scratch — fresh
    process, fresh state via `init`. Nothing is transferred; recoverability
    comes from rebuilding, not snapshotting.
-2. `:rest_for_one` (or `:one_for_all`) with the registry first. Workers
-   registered names die with the registry, so they must be rebuilt after it;
-   plain `:one_for_one` would leave workers pointing at nothing.
+2. `:rest_for_one` with the registry first in start order. Workers
+   registered under names die with the registry, so they must be rebuilt
+   after it; plain `:one_for_one` leaves them pointing at nothing. The
+   §24.7 example uses `:one_for_all`, which also works but needlessly
+   restarts anything started *before* the registry too — prefer
+   `:rest_for_one` and put the dependency first.
 3. No — `{:shutdown, term}` counts as clean, like `:shutdown` and
    `:normal`; `:transient` restarts abnormal deaths only.
 4. Because a crash loop means the local fix has failed; escalating gives a
@@ -340,8 +373,9 @@ never killed is an untested component wearing a production name.
    supervisor kills it. Order is reverse start.
 </details>
 
-**Next:** [Chapter 14 — High-Level Process Frameworks](../part-iii-ecosystem/14-high-level-process-frameworks.md) —
-where these three primitives get packaged into libraries.
+**Next:** [Chapter 25 — Pattern Matching Deep Dive](25-pattern-matching-deep-dive.md) —
+the last mechanics chapter. Ch 14 (High-Level Process Frameworks) packages
+these primitives into libraries if you want that detour.
 
 *[Back to table of contents](../README.md)*
 

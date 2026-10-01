@@ -37,6 +37,8 @@ sub(A, B) -> A - B.
 defmodule Math do           # CamelCase alias; compiles to atom :"Elixir.Math"
   @default 0                # module attribute — inlined at compile time
 
+  def default, do: @default
+
   def add(a, b), do: a + b   # def = exported (public) by default
   def sub(a, b), do: a - b
 
@@ -78,11 +80,17 @@ end                             # time guards elaborate, @ttl IS 60
 ```
 
 Two power tools ride the same mechanism: `accumulate: true` collects
-repeated attributes into a list (this is how `@doc` stacks entries), and
-`persist: true` writes an attribute into the `.beam` metadata — the chunk
-mechanism that also carries Erlang's compile-time attributes. `@moduledoc`
-and `@doc` persist exactly this way into documentation chunks, which the
-ExDoc flow in Chapter 03 consumes.
+repeated attributes into a list, and `persist: true` writes an attribute into
+the `.beam` metadata — the chunk mechanism that also carries Erlang's
+compile-time attributes.
+
+Be precise about who uses which. `accumulate: true` is what lets a module
+declare `@behaviour` once and have every clause-defined function contribute
+to a single list; the canonical Elixir examples are `@before_compile`,
+`@after_compile`, and custom DSL registries — Ch 06 §6.4 builds one.
+`@moduledoc` and `@doc` are a separate mechanism: each clause carries its
+own `@doc`, and both land in the documentation chunk that Chapter 03's ExDoc
+flow consumes. Do not model docs as an accumulating attribute.
 
 ## 2.2 Modules, Imports, Constants
 
@@ -123,7 +131,7 @@ defmodule MyApp.Utils do
 end
 ```
 
-The Erlang twin you'd write (`retry(Fun, N) -> case Fun() of ... end`,
+The Erlang twin you'd write (`retry(F, N) -> case F() of ... end`,
 clauses and all) has an identical recursion shape: pattern-matching-on-
 clauses, first clause the base case. Differences are punctuation: no
 terminating dot, clauses separated implicitly by newline, `fun.()` instead of
@@ -267,9 +275,12 @@ matchable); reserve `throw` for non-local early returns inside library
 macros (Plug uses it internally); `exit` stays what it always was — a
 process-shutdown signal.
 
-`if` is a macro built on `case`, with an optional `else` block. Note that
-**`unless/2` is deprecated** in modern Elixir — prefer `if not ...` or
-explicit `case`.
+`if` is a macro built on `case`, with an optional `else` block.
+`Kernel.unless/2` was **soft-deprecated in 1.18** — it still compiles with no
+warning, and `mix format --migrate` rewrites it to `if not ...` — but the style
+guide discourages it: `unless` reads as "if not", and `unless ... else` is
+actively confusing because the `else` branch is the "positive" case. Prefer
+`if not ...` or an explicit `case`.
 
 ### `with`: Chain Fallible Steps Without Nesting
 
@@ -339,21 +350,23 @@ function without calling it:
 &(&1 + 1)          # anonymous capture: fn x -> x + 1 end
                    #   &1, &2… are positional args
 
-&Integer.is_even/1 # named capture: the existing function Integer.is_even/1
+&is_atom/1         # named capture: the existing function is_atom/1
                    #   module-qualified, arity explicit
 
-Enum.filter(1..6, &Integer.is_even/1)   #=> [2, 4, 6]
-Enum.map([1, 2], &(&1 * 10))            #=> [10, 20]
+Enum.filter([1, :a, 2, :b], &is_atom/1)  #=> [:a, :b]
+Enum.map([1, 2], &(&1 * 10))             #=> [10, 20]
 ```
 
 This replaces Erlang's `fun X -> X * 10 end` and `fun lists:max/1`-style
 references. When you see `&Mod.fun/arity` in a pipe chain, mentally read
 "pass that function itself along."
 
-One restriction: `&` captures *functions* only — a macro like
-`Integer.is_even/1` cannot be captured (`cannot capture macro` error), and
-calling it unqualified needs `require Integer` first. Guard-safe arithmetic
-needs neither:
+One restriction: `&` captures *functions* only, never macros. `Integer.is_even/1`
+is a `defguard` macro, so `&Integer.is_even/1` compiles but raises
+`function Integer.is_even/1 is undefined or private` the moment it is invoked
+(shadowing the guard with a same-named function) — and calling it unqualified
+needs `require Integer` first. Use an anonymous capture or a named `fn` when
+the predicate is a guard:
 
 ```elixir
 Enum.filter(1..6, &(rem(&1, 2) == 0))              #=> [2, 4, 6]
@@ -511,7 +524,7 @@ Where this pays off daily — `Enum` callbacks and sorters:
 ```elixir
 iex> Enum.map([1, 2, 3, 4], &(&1 * 2))       #=> [2, 4, 6, 8]
 iex> users = [%{name: "Bob", age: 30}, %{name: "Alice", age: 20}]
-iex> Enum.sort_by(users, & &1.age)           # fn u -> u.age end
+iex> Enum.sort_by(users, &(&1.age))            # fn u -> u.age end
 [%{name: "Alice", age: 20}, %{name: "Bob", age: 30}]
 ```
 
@@ -629,7 +642,7 @@ Sigils build common literals concisely (all runnable):
 
 ```elixir
 iex> ~c"hello"            # charlist — what Erlang calls "string"
-'hello'
+~c"hello"
 iex> ~s"hello #{1 + 1}"   # string with interpolation
 "hello 2"
 iex> ~S"#{no_interp}"     # raw string, no interpolation/escapes
@@ -661,7 +674,7 @@ iex> ~U[2026-08-25 09:41:00Z]       # DateTime — UTC enforced at build time
 
 iex> ~w(read write)a                # ~w takes a modifier for the element type
 [:read, :write]
-iex> ~w(1 2)s                # s → strings (default); c → charlists
+iex> ~w(1 2)s                # s → strings (default); c → charlists; a → atoms
 ["1", "2"]
 ```
 
@@ -761,7 +774,7 @@ This is THE gotcha. The word `"string"` means opposite things:
 flowchart TD
     Q{"double or single quotes?"}
     Q -->|"#quot;abc#quot;"| BIN["UTF-8 BINARY<br/><<97, 98, 99>><br/>Elixir's default #quot;string#quot;<br/>≈ Erlang <<#quot;abc#quot;>>"]
-    Q -->|"'abc' or ~c#quot;abc#quot;"| CL["CHARLIST<br/>[97, 98, 99]<br/>list of codepoints<br/>≈ Erlang #quot;abc#quot;"]
+    Q -->|"'abc' (deprecated) or ~c#quot;abc#quot;"| CL["CHARLIST<br/>[97, 98, 99]<br/>list of codepoints<br/>≈ Erlang #quot;abc#quot;"]
 ```
 
 ```elixir
@@ -774,10 +787,52 @@ iex> ~c"abc" ++ ~c"d"          # charlist: plain list ops work
 ```
 
 Charlists exist mainly for Erlang interop (some OTP APIs want them) — reach
-for `~c""` when you need them explicitly. Note that bare single-quoted
-literals like `'abc'` are **soft-deprecated as of Elixir 1.20**: they still
-work, but the compiler nudges you toward the `~c` sigil, and new code should
-always use `~c"..."`.
+for `~c""` when you need them explicitly. Bare single-quoted literals like
+`'abc'` still work, but Elixir emits a deprecation warning for them; write
+`~c"..."` in new code and run `mix format --migrate` to convert an existing
+codebase.
+
+**1b. Binaries are bit-precise, and mostly unchanged.** If you parse
+protocols, write codecs, or read `binary_to_term` payloads, this is the one
+Elixir syntax that is *nearly identical* to Erlang — worth confirming rather
+than relearning. Only the spellings change:
+
+```erlang
+%% Erlang
+<<Len:16/big-unsigned-integer, Rest/binary>> = Frame,
+<<X:32/little-float>> = Body,
+Bits = <<1:3, Rest2/bitstring>>.
+```
+
+```elixir
+# Elixir — same bytes, different punctuation
+<<len::16, rest::binary>> = frame
+<<x::little-float-32>> = body
+<<1::size(3), rest2::bitstring>> = bits
+```
+
+Translation table for the parts you will actually type:
+
+| Erlang | Elixir | Note |
+|--------|--------|------|
+| `T:8/integer-unsigned-big` | `T::8` | default is unsigned, big-endian |
+| `T:16/little-unsigned-integer` | `T::little-unsigned-16` | endianness is a *type* |
+| `T:32/float` | `T::float-32` | maps onto IEEE-754 single |
+| `T:Len/binary` | `T::binary-size(len)` | size driven by a pattern var |
+| `T/utf8` | `T::utf8` | unchanged; validated on match |
+| `Rest/bitstring` | `Rest::bitstring` | `binary` = byte-aligned, `bitstring` = not |
+| `<<X:3, _:5>> = Bin` | `<<x::size(3), _::size(5)>> = bin` | `size()` replaces `N` |
+
+Two Elixir-specific hazards, both covered in depth in Ch 25:
+
+- **Size must be pinned.** `<<x::size(n)>>` in a *pattern* is deprecated as of
+  Elixir 1.20 — write `<<x::size(^n)>>`. In a *construction* a bare `n` is fine.
+- **`binary` means byte-aligned.** `<<1::3>>` has a 3-bit tail, so matching it
+  against `::binary` fails. Pick `::bitstring` when the tail is not a whole byte.
+
+Slicing has the same shape on both sides: `binary_part(Bin, Pos, Len)` →
+`binary_part/3` unchanged, or `binary_slice(Bin, Pos, Len)`, or pattern-matched
+slices via `<<_::binary-size(pos), rest::binary>> = bin`.
 
 **2. No semicolons or dots.** Commas separate arguments; newlines separate
 expressions within blocks. Clause sequences are just consecutive heads.
@@ -793,18 +848,40 @@ unchanged: just write them.
 escape hatch always works: `:gen_server.start_link(...)` — full Erlang
 interop is direct, atoms-and-all.
 
-**5. `=` is always a match operator.** There is no rebinding — same
-single-assignment model as Erlang. `x = x + 1` rebinds via matching against
-an expression, but inside patterns, use pinning:
+**5. `=` is always a match operator — and Elixir allows rebinding.** This is
+the single most important difference from Erlang, and it is *why* pinning
+exists:
+
+```erlang
+%% Erlang: one variable, one binding. The second assignment is badmatch.
+X = 1,
+X = 2.        %% ** exception error: badmatch
+```
+
+```elixir
+iex> x = 1
+1
+iex> x = 2      # rebinds: no warning, no error
+2
+```
+
+Inside a **pattern**, a bare variable still rebinds rather than comparing. So
+`%{status: expected, code: actual}` will happily bind `expected = :error`
+even if a variable named `expected` was already bound. To compare against an
+existing value you must pin it:
 
 ```elixir
 iex> expected = :ok
-iex> {:ok, actual} = {:error, :timeout}    # MatchError — good!
 iex> case result do
-...>   ^expected -> :matched               # ^ pins: match AGAINST value
-...>   _ -> :other                         # (without ^, expected would REBIND!)
+...>   ^expected -> :matched               # ^ pins: match AGAINST the bound value
+...>   _ -> :other                         # without ^, expected would REBIND
 ...> end
 ```
+
+Erlang developers rarely need this because rebinding is impossible there; Elixir
+code that wants a comparison must say so explicitly. Ch 25 unpacks the full
+rule set, and Ch 30's pitfall table calls this out as the #1 reflex to
+unlearn.
 
 **6. Keyword lists vs maps.** Two key-value structures with different rules —
 choose by properties, not habit:
@@ -936,15 +1013,21 @@ and you are simply reading code.
   the complete grammar in one page
 - [Sigils guide](https://hexdocs.pm/elixir/sigils.html) — every sigil
   explained with examples
+- [Erlang Efficiency Guide: functions](https://www.erlang.org/doc/system/functions.html)
+  — inlining, BIFs, and list comprehensions; explains the `&Kernel.is_atom/1
+  → & :erlang.is_atom/1` result you can observe in §2.7
 - Exercise: take a real `.erl` module from your codebase and translate it
   using only §2.6's table — then run both and diff behaviors (they should be
   identical modulo the gotchas above)
+- Exercise: write the same binary parser twice — once Erlang-flavoured, once
+  using §2.7's Elixir translation table — and confirm both produce identical
+  bytes for an IP header with unusual IHL and total-length fields
 
 ## Checkpoint
 
 1. Translate `-record(state, {pid, count = 0}).` plus one accessor into Elixir.
 2. Rewrite a three-deep nested `lists:` chain using pipes.
-3. What does `"abc"` evaluate to at the BEAM level? And `'abc'`?
+3. What does `"abc"` evaluate to at the BEAM level? And `~c"abc"`?
 4. How do you call `lists:max/1` from Elixir?
 5. What does `10 / 4` return? And how do you get `2` instead?
 6. Which two values are falsy, and which operator would raise on them as
@@ -961,8 +1044,8 @@ and you are simply reading code.
    accessor: `def get_count(%State{count: c}), do: c`.
 2. `1..10 |> Enum.filter(&(&1 > 5)) |> Enum.map(&(&1 * 2)) |> Enum.sum()`
 3. `"abc"` is a UTF-8 binary (`<<97, 98, 99>>`); `~c"abc"` is a charlist
-   (`[97, 98, 99]`) — what Erlang calls a string. (Bare `'abc'` still works
-   but is soft-deprecated since 1.20; prefer the `~c` sigil.)
+   (`[97, 98, 99]`) — what Erlang calls a string. (Bare `'abc'` works but
+   warns; use the `~c` sigil.)
 4. `:lists.max(list)` — any Erlang module is callable as `:module.fun(args)`.
 5. `10 / 4` returns `2.5`; `/` always returns floats (raises on zero).
    Integer division: `div(10, 4)` → `2`.

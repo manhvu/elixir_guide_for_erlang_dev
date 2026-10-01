@@ -75,8 +75,19 @@ Usage reads like calling a context function — because it generated one:
 MyApp.Accounts.User.register!("Alice", "alice@example.com")
 # → %MyApp.Accounts.User{id: "0b8f…", name: "Alice", email: "alice@example.com"}
 
-user = MyApp.Accounts.User.by_id("0b8f…")   # the record, or nil when absent
+# get_by actions return a tagged tuple. Non-bang → {:ok, record} or
+# {:error, %Ash.Error.Query.NotFound{}}; bang → record, raising when absent.
+{:ok, user} = MyApp.Accounts.User.by_id("0b8f…")
+user = MyApp.Accounts.User.by_id!("0b8f…")
 ```
+
+Not every generated function follows the bang convention: `by_id/1` is
+generated from `get_by:`, and its return shape is `{:ok, record}` or
+`{:error, %Ash.Error.Query.NotFound{}}` rather than a bare record or `nil`.
+That is a deliberate Ash design choice (every
+action has an explicit success/error contract), but it is the thing that trips
+Ecto developers moving over — `Repo.get/2` returns a bare record or `nil`,
+`User.by_id/1` does not.
 
 ```mermaid
 flowchart TD
@@ -96,6 +107,12 @@ flowchart TD
 The payoff compounds with scale: every additional resource reuses the
 machinery; every cross-cutting concern (auth, audit, pagination) is written
 once in the framework instead of once-per-resource in your contexts.
+
+> **Naming note:** this chapter reuses `MyApp.Accounts` from Ch 11, where it
+> was a hand-written Ecto context. It is a *different design*, not an
+> evolution of the same module. Pick one per app — Ash domains and Ecto
+> contexts are alternatives, not layers to stack. (Ch 12 §12.7 covers the
+> legitimate hybrid: Ash for the core domain, raw Ecto queries for analytics.)
 
 ## 12.2 Anatomy of a Resource
 
@@ -207,7 +224,17 @@ Action failures don't return changesets — they return **error class**
 structs, stable across data layers:
 
 ```elixir
-case MyApp.Accounts.create(MyApp.Accounts.User, %{email: "nope"}) do
+# Actions run through a changeset. Two ways to invoke one:
+#
+# 1. Ash.create/3 directly — works for any resource, no code_interface needed
+User
+|> Ash.Changeset.for_create(:register, %{name: "Ada", email: "nope"})
+|> Ash.create(domain: MyApp.Accounts)
+
+# 2. the generated code_interface function (from `code_interface` above)
+MyApp.Accounts.User.register("Ada", "nope")
+
+case MyApp.Accounts.User.register("Ada", "nope") do
   {:ok, user} ->
     user
 
@@ -249,10 +276,12 @@ Calculations are expressions the data layer executes — loaded on demand via
 Loading is explicit, like Ecto preloads (Ch 11 §11.5), but declarative:
 
 ```elixir
+require Ash.Query
+
 [post] =
   MyApp.Blog.Post
   |> Ash.Query.load([:comment_count, author: [:profile]])
-  |> MyApp.Blog.read!()
+  |> Ash.read!(domain: MyApp.Blog)
 ```
 
 ## 12.3 Domains: Grouping Resources Behind One Interface
@@ -272,16 +301,26 @@ defmodule MyApp.Accounts do
 end
 ```
 
+Domains do **not** auto-generate generic `create/2` or `read/1` functions.
+A domain is a registry plus config — `otp_app`, allowed resources, and the
+`Ash.Domain` callbacks. The functions you call come from either the
+resource's `code_interface`:
+
 ```elixir
-# Call through the domain (recommended for external boundaries):
-MyApp.Accounts.create(MyApp.Accounts.User, %{name: "Ada", email: "ada@x.io"})
-# Or through generated code interfaces:
+# generated on the RESOURCE, not the domain:
 MyApp.Accounts.User.register!("Ada", "ada@x.io")
+
+# or Ash.create/3 / Ash.read!/2 with the domain named explicitly:
+User
+|> Ash.Changeset.for_create(:register, %{name: "Ada", email: "ada@x.io"})
+|> Ash.create!(domain: MyApp.Accounts)
 ```
 
 This is Ash's answer to Phoenix's context convention (Ch 11 §11.7): one
 explicit door per bounded context — except the door is *generated*, so it
-can't drift out of sync with what resources actually support.
+can't drift out of sync with what resources actually support. Note the
+module the functions land on: the **resource**, since `code_interface` is a
+resource-level block.
 
 ## 12.4 Data Layers: Swap Storage Without Rewriting the Domain
 
@@ -289,12 +328,29 @@ The headline feature for Erlang developers. The resource above declared
 `data_layer: Ash.DataLayer.Ets`. Every declaration-driven behavior works
 identically when you switch:
 
-| Data layer | Storage | Use it for |
-|------------|---------|-----------|
-| `Ash.DataLayer.Ets` | in-memory ETS tables | tests, prototypes |
-| `Ash.DataLayer.Mnesia` | Mnesia (!) | distributed ephemeral state — your old friend |
-| `AshPostgres.DataLayer` | PostgreSQL | production durability |
-| `AshCsv.DataLayer` | CSV files | fixtures, tiny tools |
+| Data layer | Package | Storage | Use it for |
+|------------|---------|---------|-----------|
+| `Ash.DataLayer.Ets` | `ash` | in-memory ETS tables | tests, prototypes |
+| `AshSqlite.DataLayer` | `ash_sqlite` | SQLite | the useful stepping stone from ETS |
+| `AshPostgres.DataLayer` | `ash_postgres` | PostgreSQL | production durability |
+| `Ash.DataLayer.Mnesia` | `ash` | Mnesia (!) | documented as extremely unoptimized — fine for tests, not throughput |
+| `AshCsv.DataLayer` | `ash_csv` | CSV files | fixtures, tiny tools |
+
+"Works identically" means your *declarations* do not change — not that every
+feature is equivalent. Capabilities differ per layer, and the ones that bite:
+
+- `atomic_update` (used by counter-style actions) needs a data layer that
+  implements atomics — the ETS, SQLite and Postgres layers do; not all do.
+- `:ci_string` is backed by a real `citext` column only on Postgres; ETS
+  stores it in memory as `Ash.CiString`. Case-insensitive query semantics
+  differ per backend.
+- Keyset (cursor) pagination is not universally available.
+- Filter pushdown and index usage are entirely the backend's business.
+
+The realistic path is ETS (fast tests, zero setup) → SQLite (real SQL
+semantics, real migrations, still trivial to run) → Postgres. Jumping
+straight from ETS to Postgres means your test suite never exercises the query
+dialect you deploy on.
 
 ```mermaid
 flowchart LR
@@ -343,10 +399,18 @@ end
 ```
 
 ```elixir
+require Ash.Query
+
 MyApp.Accounts.User
 |> Ash.Query.filter(email == ^email)
-|> MyApp.Accounts.read(authorize?: true, actor: current_user)
+|> Ash.read!(authorize?: true, actor: current_user, domain: MyApp.Accounts)
 ```
+
+`Ash.Query.filter` is itself a macro that takes an expression, so
+`require Ash.Query` plus `filter(email == ^email)` is enough — the pin
+interpolates the runtime value. Wrap an expression in `expr/1` (from
+`Ash.Expr`) only when you need to build it as a value, for example storing it
+in a variable or passing it to a function that expects an `Ash.Expr`.
 
 If you have ever written the same "is this user allowed?" check in three
 controllers and forgotten it in a fourth, this is the cure: the check is
@@ -443,15 +507,13 @@ The ETS data layer turns the Ch 11 sandbox story inside out: no connection,
 no transactions to roll back — start a fresh domain per test and its tables
 are brand new:
 
+There is nothing to boot. A domain is **not** a supervisor — `start_supervised!/1`
+on it would raise. ETS data layers create their tables at first use, and since
+the tables are named global state, a sequential suite is the honest default:
+
 ```elixir
 defmodule MyApp.AccountsTest do
-  # ETS-backed tables are shared, named state — keep the suite sequential:
-  use ExUnit.Case, async: false
-
-  setup do
-    start_supervised!(MyApp.Accounts)   # boots domain + fresh ETS tables
-    :ok
-  end
+  use ExUnit.Case, async: false   # ETS tables are named, shared state
 
   test "registration rejects reserved names" do
     assert {:error, %Ash.Error.Invalid{}} =
@@ -464,15 +526,32 @@ defmodule MyApp.AccountsTest do
     assert [%{name: "Ada"}] =
              MyApp.Accounts.User
              |> Ash.Query.sort(:inserted_at)
-             |> MyApp.Accounts.read!()
+             |> Ash.read!(domain: MyApp.Accounts)
   end
 end
 ```
 
 The same suite runs unchanged against Postgres in CI — flip the data layer,
-generate migrations, and only startup differs. Tests this cheap encourage
-declaring validation behavior *first*, then letting policies and actions
-accumulate around proven examples.
+generate migrations, and only startup differs:
+
+```bash
+mix ash_postgres.generate_migrations   # write priv/repo/migrations from the resources
+mix ash_postgres.migrate               # apply them
+```
+
+That pair of commands is the whole cost of leaving ETS. Tests this cheap
+encourage declaring validation behavior *first*, then letting policies and
+actions accumulate around proven examples.
+
+Two features worth knowing exist before you need them:
+
+- **`identities`** — an Ash-level declaration that uniqueness is *identity*,
+  which upgrades a duplicate from an `Invalid` error to a distinct error class
+  callers can branch on. Better than matching error strings from a
+  constraint.
+- **`AshPhoenix.Form`** — a form struct with a changeset underneath, so a
+  LiveView form for a nested resource is one `to_form/2` call rather than
+  hand-written assign plumbing.
 
 ## Explore More
 

@@ -57,7 +57,7 @@ like `gen_server:handle_call/3`. The differences are surface, not substance.
 Does Elixir change scheduling? No — and it is worth recalling *why* nothing
 needs changing. The BEAM counts **reductions**: a function call costs about
 one, BIFs charge their own rates, and each runnable process receives a fixed
-budget (roughly 4000 reductions) before the scheduler forcibly switches to
+budget (4000 reductions by default) before the scheduler forcibly switches to
 the next process:
 
 ```text
@@ -80,7 +80,9 @@ iex> {:reductions, r1} = Process.info(self(), :reductions)
 
 The one caveat survives unchanged: NIFs burn no reductions while running, so
 a misbehaving native function stalls a scheduler thread exactly as it would
-under pure Erlang. Dirty schedulers remain the escape hatch, unchanged.
+under pure Erlang. A long-running NIF can call `enif_consume_timeslice/2` to
+report the slice it has used so the scheduler can reschedule it once it
+returns; work that cannot yield at all belongs on a dirty scheduler, unchanged.
 
 ### Distribution: Same spawn, Different Node
 
@@ -192,7 +194,8 @@ transformed data — your APIs become pipe-able like everyone else's.
 edoc, EUnit, and Common Test exist in Erlang but run opt-in. In Elixir,
 `@moduledoc`/`@doc` compile into the `.beam` (Ch 02 §2.1) and publish to
 hexdocs.pm on every release; doctests make documented examples executable;
-`ExUnit` suites default to `async: true`. Two consequences: documentation
+`ExUnit` suites run synchronously by default and opt into `async: true` when
+they are process-isolated. Two consequences: documentation
 quality is a legitimate *selection criterion* when choosing Hex packages,
 and shipping undocumented public functions reads as unfinished work.
 
@@ -218,9 +221,9 @@ this order:
 
 ```mermaid
 flowchart TD
-    L4["4 · Conventions<br/>product/application style,<br/>contexts, testing culture"] --> L3["3 · Libraries<br/>Phoenix · Ecto · Nx · Oban"]
-    L3 --> L2["2 · Tooling<br/>Mix · Hex · ExUnit · ExDoc"]
-    L2 --> L1["1 · Language<br/>.ex syntax · structs · macros · pipes"]
+    L1["1 · Language<br/>.ex syntax · structs · macros · pipes"] --> L2["2 · Tooling<br/>Mix · Hex · ExUnit · ExDoc"]
+    L2 --> L3["3 · Libraries<br/>Phoenix · Ecto · Nx · Oban"]
+    L3 --> L4["4 · Conventions<br/>product/application style,<br/>contexts, testing culture"]
     style L4 fill:#e8f5e9
     style L1 fill:#fff3e0
 ```
@@ -477,9 +480,15 @@ either language.
   which OTP versions pair with which Elixir releases
 - [Term ordering reference](https://hexdocs.pm/elixir/operators.html#term-ordering) —
   the full comparison rules in one page
+- [ERTS internal docs: processes and reductions](https://www.erlang.org/doc/apps/erts/processes.html)
+  — the scheduler loop behind §1.1's reductions paragraph, from the runtime's
+  own documentation
 - Exercise: in `iex`, verify five entries of the §1.6 table using `is_*`
   predicates and `&Mod.fun/1` captures until the "same terms" claim feels
   proven, not promised
+- Exercise: `Process.info(self(), :reductions)` before and after a tight loop,
+  and confirm the per-slice figure matches the 4000 default rather than the
+  2000 that older OTP-era docs quote
 
 ## Checkpoint
 
@@ -493,6 +502,21 @@ Before Chapter 2, confirm you can answer:
 6. Name three mindset shifts from §1.2 that are cultural rather than
    semantic.
 
-*(Answers are all in this chapter.)*
+<details><summary>Answers</summary>
+
+1. BEAM bytecode on the same VM.
+2. Processes and messages, supervision trees, links/monitors, the error
+   kernel (let it crash), reductions and preemption, distribution, term
+   ordering, per-process heaps.
+3. Language → Tooling → Libraries → Conventions (§1.3).
+4. Because it implies you must unlearn working instincts (single assignment,
+   mutable-ish idioms) rather than just learn new syntax.
+5. `false` and `nil`. `&&`/`||` respect them; `and`/`or` raise on them as
+   the left operand.
+6. Macros as a DSL tool; `{:ok, _}/{:error, _}` plus `!` twins as the
+   contract currency; data-first APIs that pipe; docs/specs/tests as the
+   spine of a package.
+
+</details>
 
 **Next:** [Chapter 2 — Syntax Translation Guide](02-syntax-translation-guide.md)

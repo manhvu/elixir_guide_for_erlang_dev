@@ -65,7 +65,7 @@ Nothing is hidden: the result is ordinary code you edit afterward. They
 double as teaching devices: the fastest way to learn the idiomatic
 incantation for a library you haven't memorized yet.
 
-## 15.3 Three Modes in One Tool
+## 15.3 Four Modes in One Tool
 
 ```mermaid
 flowchart TD
@@ -111,6 +111,22 @@ Vl.new(width: 400, height: 300)
 you to read, straight from the live node — supervision trees as diagrams,
 not `:sys.get_state` dumps.
 
+Note the chart pipeline returns a spec; the last step must hand it to
+`Kino.VegaLite.new/1` (or `Kino.VegaLite.window/1`) for anything to display.
+And `data_from_values` needs real lists — a `1..10` range is not enumerable
+data here:
+
+```elixir
+xs = Enum.to_list(1..10)
+
+Vl.new(width: 400, height: 300)
+|> Vl.data_from_values(x: xs, y: Enum.map(xs, &(&1 * &1)))
+|> Vl.mark(:line)
+|> Vl.encode_field(:x, "x", type: :quantitative)
+|> Vl.encode_field(:y, "y", type: :quantitative)
+|> Kino.VegaLite.new()
+```
+
 ## 15.5 The Killer Feature for Erlang Devs: Operate Mode
 
 Livebook can attach to a **running node** (same cookie):
@@ -122,9 +138,15 @@ Livebook can attach to a **running node** (same cookie):
 ```elixir
 # Running against prod:
 Process.whereis(MyApp.Repo) |> :sys.get_state()
-:observer.start()                       # full observer in the browser
 Kino.Process.render_sup_tree(App.Supervisor)     # supervision tree as a diagram
+:sys.get_state(MyApp.Worker)                     # any process's state, rendered
 ```
+
+Not `:observer.start()` here — Observer is a desktop GUI, and running it via
+this path tries to open it on the *server*, which is usually headless. The
+notebook-native equivalents are the Kino calls above; for the real Observer,
+start it on your workstation and `Node.connect/1` from there (Ch 27 covers
+`:observer_cli` and `:etop` for terminals).
 
 This replaces a whole category of remote-shell debugging sessions with
 shareable, re-runnable runbooks. A crash investigation becomes a saved
@@ -188,6 +210,37 @@ end)
 
 Click the button during an incident; the notebook remembers the parameters
 afterward. Compare with scrolling a shell history nobody can rerun.
+
+## 15.7 Livebook Apps: The Reason Teams Keep It
+
+A notebook you *run* is a debugging tool. A notebook with `inputs` and
+buttons, deployed as a small internal app, is a tool other people use without
+knowing Elixir. From the File menu: **"Deploy as App"** turns the current
+notebook into a standalone web app — form inputs, buttons, rendered outputs,
+no Livebook UI. Commit the `.livemd` beside your code and the "app" is
+reviewable in a pull request like anything else.
+
+The pattern that pays off operationally:
+
+```elixir
+# inputs cell — typed parameters the user fills in
+range = Kino.Input.select("window", ["1h", "24h", "7d"], default: "24h")
+
+# button cell — runs the real code path, no notebook required to read it
+Kino.Control.button("Run report")
+|> Kino.listen(fn _event ->
+  case Reports.generate(Kino.Input.read(range)) do
+    {:ok, path} -> Kino.Markdown.new("Wrote `#{path}`")
+    {:error, e}  -> Kino.Markdown.new("**Failed:** #{Exception.message(e)}")
+  end
+end)
+```
+
+The result is a deployable internal tool: run a backfill, regenerate a
+report, trigger a reindex — by someone who has never opened IEx. That
+progression (script → notebook → deployed app) is the argument for Livebook
+in a team, and it is the reason to keep `.livemd` files in version control
+rather than in a personal scratch directory.
 
 ## Explore More
 

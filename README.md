@@ -110,36 +110,40 @@ Runnable labs pairing chapters with Livebooks in the
 [`part-vii-ai-practice-labs/livebooks/`](part-vii-ai-practice-labs/livebooks/)
 collection — all-new examples, none reused from earlier chapters.
 
-| Ch | Lab | Livebook | Pairs With |
-|----|-----|----------|------------|
-| [31](part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd) | Nx Optimization: Tilting Solar Panels | `LAB1_nx_tilt_optimizer.livemd` | Ch 17, 18 |
-| [32](part-vii-ai-practice-labs/livebooks/LAB2_scholar_iris.livemd) | Classical ML with Scholar: The Iris Botanist | `LAB2_scholar_iris.livemd` | Ch 13, 17 |
-| [33](part-vii-ai-practice-labs/livebooks/LAB3_axon_spiral.livemd) | Axon: Untangling the Two Spirals | `LAB3_axon_spiral.livemd` | Ch 19 |
-| [34](part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd) | CNN on Fashion-MNIST: Wardrobe Vision | `LAB4_cnn_fashion_mnist.livemd` | Ch 19, 21 |
-| [35](part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) | Character-Level LSTM: A Tiny Text Generator | `LAB5_char_lstm.livemd` | Ch 19, 20 |
-| [36](part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) | Bumblebee Semantic Search: The Support Desk | `LAB6_bumblebee_semantic_search.livemd` | Ch 20, 21, 22 |
+| Lab | Title | Livebook | Pairs With |
+|-----|-------|----------|------------|
+| [LAB 1](part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd) | Nx Optimization: Tilting Solar Panels | `LAB1_nx_tilt_optimizer.livemd` | Ch 17, 18 |
+| [LAB 2](part-vii-ai-practice-labs/livebooks/LAB2_scholar_iris.livemd) | Classical ML with Scholar: The Iris Botanist | `LAB2_scholar_iris.livemd` | Ch 13, 17 |
+| [LAB 3](part-vii-ai-practice-labs/livebooks/LAB3_axon_spiral.livemd) | Axon: Untangling the Two Spirals | `LAB3_axon_spiral.livemd` | Ch 19 |
+| [LAB 4](part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd) | CNN on Fashion-MNIST: Wardrobe Vision | `LAB4_cnn_fashion_mnist.livemd` | Ch 19, 21 |
+| [LAB 5](part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) | Character-Level LSTM: A Tiny Text Generator | `LAB5_char_lstm.livemd` | Ch 19, 20 |
+| [LAB 6](part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) | Bumblebee Semantic Search: The Support Desk | `LAB6_bumblebee_semantic_search.livemd` | Ch 20, 28 |
 
 ---
 
 ## How to Read This Book
 
 **Fast track** (you want productivity this week):
-Ch 01 → 02 → 03 → 04 → 09 → 10 → 30.
+Ch 01 → 02 → 03 → 04 → 09 → 10 → 25 → 30. Ch 25 is here because it is the
+one chapter that names every Erlang reflex Elixir breaks — rebinding,
+match semantics, pinned sizes — and Ch 30's Phase 1 assumes you have read
+it.
 
 **Deep dive** (you want the full ecosystem picture):
 Read straight through. Each chapter ends with a checkpoint.
 
 **Under the hood track** (you want to know exactly how it works):
-Part V — Ch 22 → 23 → 24 → 25 → 26, plus Ch 27 for debugging and tracing.
+Part V — Ch 22 → 23 → 24 → 25 → 26 → 27, then on to Ch 28.
 Self-contained deep dives; drop in whenever a mechanism surprises you, or
 read as a unit after Ch 14.
 
 **Practice lab track** (learn AI by running it):
-Part VII — Ch 31 → 36. Each chapter pairs a runnable Livebook in
+Part VII — LAB 1 → LAB 6. Each lab is a runnable Livebook in
 [`part-vii-ai-practice-labs/livebooks/`](part-vii-ai-practice-labs/livebooks/):
 open the `.livemd`, run the cells top to bottom, then do the exercises.
-Labs are self-contained; start with Ch 31 for Nx fundamentals or jump to
-Ch 36 for the inference-first pattern.
+Labs are self-contained; start with LAB 1 for Nx fundamentals or jump to
+LAB 6 for the inference-first pattern. Setup, resource requirements, and
+per-lab runtimes are in the [Part VII README](part-vii-ai-practice-labs/README.md).
 
 **Hands-on track** (learn by running things):
 Type and run every chapter's **Step-by-step** blocks as you read.
@@ -153,7 +157,7 @@ Type and run every chapter's **Step-by-step** blocks as you read.
   [Compatibility and deprecations](https://hexdocs.pm/elixir/compatibility-and-deprecations.html)
   for the pairing
 - **Elixir 1.15+**, recommended **1.20+** for gradual typing (Ch 07; verified
-  against 1.20.3)
+  against 1.20.3, re-verified on 1.20.4)
 - **Livebook** for interactive exploration (Ch 15; several chapters run code
   in Livebook cells):
 

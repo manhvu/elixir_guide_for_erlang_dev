@@ -22,7 +22,7 @@ sagas, is these ideas wearing different clothes.
 ## 26.1 Isolation — No Shared State Means No Shared Fate
 
 Every value in a process is unreachable from another process except as a
-copy in a mailbox (25.1). That single fact cascades:
+copy in a mailbox (Ch 22 §22.1). That single fact cascades:
 
 - **Memory is private.** One process's runaway allocation or GC pause cannot
   stall another's heap.
@@ -33,7 +33,7 @@ copy in a mailbox (25.1). That single fact cascades:
   under you.
 - **Failure is local by default** — which is why links and monitors exist:
   isolation cuts you off from others' failures, so the runtime gives you
-  explicit channels to opt back into hearing about them (25.4).
+  explicit channels to opt back into hearing about them (Ch 22 §22.4).
 
 ### The Two Demons It Starves: Races and Deadlocks
 
@@ -60,10 +60,12 @@ process ever touches the number.
 **Deadlocks shrink to one visible shape.** There are no locks to order, so
 the classic lock-cycle deadlock cannot form. What remains is *message*
 deadlock — the synchronous-call cycle: A calls B while B calls A, each
-waiting inside `handle_call` (26.8). Even there the runtime stays honest:
-calls carry timeouts, so the cycle ends as a clean `** (EXIT) time out` on
-every participant within milliseconds instead of a thread pool hung
-forever. The habit that removes even that: never `call` synchronously into
+waiting inside `handle_call` (Ch 23 §23.8). Even there the runtime stays honest:
+calls carry timeouts — 5000 ms by default — so the cycle ends with each
+participant exiting `{:timeout, {GenServer, :call, [args]}}` instead of a
+thread pool hung forever. Five seconds is the default, not milliseconds;
+size it deliberately, because a too-short timeout turns a slow-but-fine
+dependency into a spurious crash. The habit that removes even that: never `call` synchronously into
 a process that may be waiting on you — reply deferred (`GenServer.reply/2`,
 26.3) or go async.
 
@@ -114,7 +116,7 @@ def handle_call(:pop, _from, [head | tail]), do: {:reply, head, tail}
 # Crashing here surfaces the real bug - who violated the protocol?
 ```
 
-This is only affordable because of 29.1 + Ch 24: crash damage stops at the
+This is only affordable because of §26.1 + Ch 24: crash damage stops at the
 process boundary, and restart cost is bounded by the tree's budget. Fail
 fast is not recklessness — it is the cheapest reliable recovery strategy
 once someone else owns the recovery.
@@ -181,12 +183,12 @@ rather than silently computing nonsense.
 
 **Let the protocol live in the callbacks.** A GenServer whose
 `handle_call`/`handle_cast` clauses enumerate every request is
-self-documenting; the catch-all `handle_info` from 26.4 then makes stray
+self-documenting; the catch-all `handle_info` from Ch 23 §23.4 then makes stray
 traffic visible instead of queued-and-forgotten.
 
 The wisdom: pattern matching moves correctness checking from review-time
 hope ("does everyone handle this branch?") to runtime fact ("this clause
-does not match — crash now"), which is exactly what 29.2 wants.
+does not match — crash now"), which is exactly what §26.2 wants.
 
 ### Why It Fits the Way You Already Think
 
@@ -283,12 +285,18 @@ process exchanging messages with other processes** — GenServer being the
 everyday example — arranging work that takes locks and thread pools
 elsewhere. That is why concurrency here is easy to make *work*: parallelism
 is "spawn more processes," coordination is "send and receive," and safety
-is 29.1's mailbox serialization instead of lock discipline.
+is §26.1's mailbox serialization instead of lock discipline.
 
 Run the ideas together and a familiar problem appears. Isolation says there
 is no cross-service transaction; fail fast says a failed step should just
 stop; but an order flow that charged a card must not leave the charge
-standing when shipping fails. The resolution is the **saga**: run steps
+standing when shipping fails.
+
+> **Read Ch 14 first?** Then Reactor's API is already familiar to you, and
+> the rest of this section is the *why* — why the compensation semantics are
+> what they are. Skip to "Persist the log" below; do not re-read the API.
+> If you have not read Ch 14, the walkthrough here stands on its own and
+> needs no library at all. The resolution is the **saga**: run steps
 forward, remember completed work as data, undo it newest-first on failure.
 Here is the entire idea, using nothing but Ch 25's matching:
 
@@ -302,22 +310,30 @@ defmodule MiniSaga do
 
   defp run([{name, run_fn, undo_fn} | rest], ctx, log) do
     case run_fn.(ctx) do
-      {:ok, _value, ctx2} ->
-        run(rest, ctx2, [{name, undo_fn} | log])
+      {:ok, value, ctx2} ->
+        run(rest, ctx2, [{name, undo_fn, value} | log])
 
       {:error, reason} ->
-        Enum.each(log, fn {_name, undo} -> undo.(ctx) end)
+        # each undo needs ITS OWN step's value, not the starting ctx
+        Enum.each(log, fn {_name, undo, value} -> undo.(value) end)
         {:error, reason}
     end
   end
 end
 ```
 
+That third tuple element is the part hand-rolled sagas always get wrong: an
+undo typically needs what the forward step *produced* (the charge id, the
+reservation token), not the context that entered it. Logging `{name, undo}`
+alone forces every undo to re-derive its input — or, worse, to close over
+the wrong value.
+
 ```elixir
 steps = [
+  # the undo fn receives what the forward step returned
   {:reserve, &Reservations.reserve/1, &Reservations.release/1},
   {:charge, &Payments.charge/1, &Payments.refund/1},
-  {:ship, &Shipping.dispatch/1, fn _ -> :nothing_to_undo end}
+  {:ship, &Shipping.dispatch/1, fn _result -> :nothing_to_undo end}
 ]
 
 MiniSaga.run(steps, %{order_id: 42})
@@ -332,7 +348,7 @@ an explicit undo log as ordinary data, LIFO compensation. Two upgrades take
 it toward what a real workflow engine provides:
 
 **Isolate each step.** A step that crashes instead of returning `{:error,
-_}` would kill our saga process — exactly backwards for 29.1. Run steps on
+_}` would kill our saga process — exactly backwards for §26.1. Run steps on
 a supervisor's tasks, unlinked, and let failures arrive as values:
 
 ```elixir
@@ -347,7 +363,7 @@ end
 ```
 
 (Verified shape: a raising step arrives as `{:exit, {exception, stacktrace}}`
-while the saga process lives on to compensate. This is §5.5.2's failure
+while the saga process lives on to compensate. This is Ch 05 §5.5.2's failure
 matrix — `async_nolink` + `yield || shutdown` — applied to workflow steps.)
 
 **Parallelize what is independent.** Because concurrency is just more
@@ -359,10 +375,18 @@ dependency run at the same time, and joining is collecting results:
 results =
   ready_steps
   |> Task.async_stream(&run_step(&1, ctx),
-    max_concurrency: System.schedulers_online()
+    # NOT System.schedulers_online(). These steps are IO-bound — charging a
+    # card, calling a carrier API. Core count bounds CPU work; provider rate
+    # limits bound everything else. Too low and you under-use connections;
+    # too high and you get 429s. See Ch 28 §28.4.
+    max_concurrency: 16
   )
   |> Enum.map(fn {:ok, result} -> result end)
 ```
+
+`System.schedulers_online()` is the right default for CPU-bound Nx work
+(Part IV) and the wrong one here. Choose per step: the resource you are
+calling, not the machine you are on.
 
 This is why Reactor advertises concurrent steps as a *default* rather than
 a feature-list item (Ch 14): on this runtime, not running independent steps
@@ -374,7 +398,7 @@ line where sagas become Oban jobs or Reactor reactors rather than twenty
 lines of recursion (Ch 13–14).
 
 That is the "reactor" lesson of this chapter: frameworks like Reactor are
-not new runtime magic. They are **29.1–29.3 compiled into a reusable
+not new runtime magic. They are **§26.1–§26.3 compiled into a reusable
 shape** — steps isolated on supervised tasks, failures normalized into
 data by pattern matching, compensation applied by policy. Ch 14 taught you
 *when* to reach for them; now you know *why they can be that small inside*
@@ -398,14 +422,14 @@ When a design decision stalls, locate it on this map:
 
 | Symptom or question | Governing idea | Mechanism |
 |---------------------|----------------|-----------|
-| "Where do I put state that must not die?" | isolation / error kernel | stable processes low in the tree (27.7) |
-| "Should I rescue and continue here?" | fail fast | only at boundaries; else crash (29.2) |
+| "Where do I put state that must not die?" | isolation / error kernel | stable processes low in the tree (26.1) |
+| "Should I rescue and continue here?" | fail fast | only at boundaries; else crash (26.2) |
 | "How do I represent 'no result'?" | pattern matching | `{:error, :not_found}`, never `nil` into logic |
-| "This branch is unreachable, surely" | pattern matching | make it crash — catch-all clause logs (26.4) |
-| "Multi-service rollback?" | packaging | saga: Reactor/Oban when durability matters (29.4) |
-| "One process per session/connection?" | isolation | Registry + DynamicSupervisor (27.8) |
-| "Many actors updating one resource?" | isolation | one owning process; its mailbox serializes updates (29.1) |
-| "Who retries after failure?" | supervision | restart policy + budget, never hand-rolled loops (27.4–27.5) |
+| "This branch is unreachable, surely" | pattern matching | make it crash — catch-all clause logs (26.3) |
+| "Multi-service rollback?" | packaging | saga: Reactor/Oban when durability matters (26.4) |
+| "One process per session/connection?" | isolation | Registry + DynamicSupervisor (Ch 24 §24.8) |
+| "Many actors updating one resource?" | isolation | one owning process; its mailbox serializes updates (26.1) |
+| "Who retries after failure?" | supervision | restart policy + budget, never hand-rolled loops (Ch 24 §24.4–24.5) |
 
 And the meta-wisdom that closes Part V: **when you feel the urge to build
 infrastructure — pools, retries, workflows — first write the twenty-line
@@ -461,7 +485,7 @@ is your product.
 3. Later steps may depend on earlier effects — refunding before releasing
    inventory would be fine here, but reversing order generally undoes
    dependent effects before their dependencies, mirroring reverse shutdown
-   order in trees (27.6).
+   order in trees (Ch 24 §24.6).
 4. A crashing step becomes a value (`{:exit, reason}`) delivered to the
    saga instead of a signal killing it — isolation turned a fatal signal
    into data that fail-fast policy can act on.
@@ -486,8 +510,10 @@ is your product.
    clause list also doubles as the documentation of existing cases.
 </details>
 
-**Next:** [Chapter 30 — The Migration Roadmap](../part-vi-practice/30-migration-roadmap.md)
-returns you to practice, now with the machinery fully understood.
+**Next:** [Chapter 27 — Debugging & Tracing](27-debugging-and-tracing.md) —
+the Part V capstone: every tool for inspecting what the machinery did.
+From there, [Chapter 30 — The Migration Roadmap](../part-vi-practice/30-migration-roadmap.md)
+returns you to practice.
 
 *[Back to table of contents](../README.md)*
 

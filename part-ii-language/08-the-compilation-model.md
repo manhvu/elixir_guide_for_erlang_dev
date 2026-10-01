@@ -4,6 +4,12 @@ An Erlang developer already knows the destination: BEAM bytecode. This
 chapter confirms there is no runtime surprise waiting — and shows exactly
 where Elixir adds steps.
 
+> **From Erlang you know:** `rebar3`'s compile pipeline, `.app.src` → `.app`,
+> `beam_lib:chunks/2`, `beam_disasm`, and the hot-code-loading model all
+> apply unchanged. What is new is *where Elixir sits in that pipeline* and
+> the incremental-build graph Mix maintains for you. Nothing about the
+> artifact differs; only the front end does.
+
 ## 8.1 From `.ex` to Execution
 
 ```mermaid
@@ -25,22 +31,81 @@ Steps at a high level:
 4. **`.beam` output** — same file format Erlang produces
 5. **Runtime** — OTP executes them exactly as Erlang modules
 
-You can prove identity to yourself:
+You can prove identity to yourself. Compile the module, then ask the
+runtime from the other language:
 
 ```bash
 mix compile
-erl -pa _build/dev/lib/hello/ebin
-1> code:which('Elixir.Hello').          % → "…/Elixir.Hello.beam"
-2> 'Elixir.Hello':module_info().        % exports, attributes — a normal BEAM module
-3> 'Elixir.Hello':add(1, 2).            % call it like any Erlang module
+erl -pa _build/dev/lib/hello/ebin -noshell -eval '
+  io:format("which: ~p~n", [code:which('"'"'Elixir.Hello'"'"')]),
+  io:format("exports: ~p~n", ['"'"'Elixir.Hello'"'"':module_info(exports)]),
+  halt().'
 ```
 
-(Note the quoted module name: in an Erlang shell, unquoted `Hello` parses
-as a *variable* — Elixir modules are always addressed as
-`'Elixir.Name'` from Erlang.)
+```text
+which: ".../_build/dev/lib/hello/ebin/Elixir.Hello.beam"
+exports: [{'__info__',1},{add,2},{module_info,0},{module_info,1}]
+```
+
+(That export list is real output, not a sketch.) Note the quoted module name:
+in an Erlang shell, unquoted `Hello` parses as a *variable* — Elixir modules
+are always addressed as `'Elixir.Name'` from Erlang.
 
 Your Elixir module is callable from Erlang as any other module — because it
 *is* one. (Names are atoms like `:"Elixir.Hello"`.)
+
+### What Mix Actually Writes
+
+The build output is worth reading once, because it makes several later
+chapters concrete. After `mix compile` in a two-file app:
+
+```text
+_build/dev/lib/hello/
+├── .mix/compile.app_cache          ← build graph; delete it and everything rebuilds
+├── .mix/compile.elixir             ← per-module manifests: mtimes, deps, digests
+├── .mix/compile.elixir_scm
+├── consolidated/                   ← protocol dispatch tables (Ch 05)
+│   ├── Elixir.Collectable.beam
+│   ├── Elixir.Enumerable.beam
+│   ├── Elixir.IEx.Info.beam
+│   ├── Elixir.Inspect.beam
+│   ├── Elixir.List.Chars.beam
+│   ├── Elixir.String.Chars.beam
+│   └── Elixir.JSON.Encoder.beam
+├── ebin/Elixir.Hello.beam          ← your code
+└── ebin/hello.app                  ← generated, NOT hand-written
+```
+
+Three things an Erlang developer should notice:
+
+**There is no `src/` directory and no `.app.src`.** Mix *generates* the `.app`
+from `mix.exs`. Here is the real content of a minimal app:
+
+```erlang
+{application,hello,[
+  {modules,['Elixir.Hello']},
+  {optional_applications,[]},
+  {applications,[kernel,stdlib,elixir,logger]},
+  {description,"hello"},
+  {registered,[]},
+  {vsn,"0.1.0"},
+  {mod,{'Elixir.Hello.Application',[]}}
+]}.
+```
+
+Compare that to the `.app.src` you used to write by hand: same keys, same
+semantics, `{mod, ...}` present only because you declared it. The one real
+difference is `elixir` sitting in `applications` — every Elixir app depends on
+the `elixir` OTP application, and the dependency list is computed from your
+`extra_applications` plus your deps, not typed out.
+
+**The `consolidated/` directory is new to you.** Erlang devs implement
+`-callback` dispatch; protocol dispatch (Ch 05 §5.2) is Elixir's addition, and
+Mix builds its lookup tables here. Delete the directory and protocol calls
+get slower; nothing breaks.
+
+**`.mix/compile.elixir` is the incremental-build state.** §8.5 is about what
+that file records.
 
 ### Inside the `.beam`: Chunks
 
@@ -57,8 +122,15 @@ from either language. From an Erlang shell:
       {exports,[{'__info__',1},{add,2},{module_info,0},{module_info,1}]}]}}
 ```
 
-(`beam_lib:chunks/2` accepts the standard *aliases* — `abstract_code`,
-`attributes`, `compile_info`, `exports`, `imports`, … — not raw chunk IDs.)
+Note `'__info__',1` in the exports list: that is Elixir's reflection entry
+point. `Hello.__info__(:functions)`, `(:attributes)`, `(:macros)`,
+`(:compile)` are what Elixir tooling (docs, compilers, `mix xref`) calls; the
+Erlang-side equivalent is `Hello:module_info/0,1`. No Erlang module has
+`__info__/1`.
+
+(`beam_lib:chunks/2` takes chunk *aliases* — pass atoms
+(`abstract_code`, `attributes`, `compile_info`, `exports`, `imports`, …),
+not the raw chunk ids as strings.)
 
 Chunks worth knowing by name:
 
@@ -108,10 +180,24 @@ only meaningful difference anywhere in either file: the module atom reads
 | Extension | Purpose | Execution |
 |-----------|---------|-----------|
 | `.ex` | Application code | Compiled to `.beam` by `mix compile` |
-| `.exs` | Scripts, tests, config | Interpreted AST directly (no bytecode written) |
+| `.exs` | Scripts, tests, config | Compiled in memory and executed; no `.beam` written to disk |
 
-Roughly analogous to compiled modules vs escripts. Tests (`test/**/*_test.exs`)
-and config files stay `.exs`; everything shipped stays `.ex`.
+That second row is the one worth getting right: `.exs` is **not** interpreted.
+The same pipeline runs — parse, expand, compile to BEAM bytecode — the only
+difference is that the bytecode is loaded and executed immediately instead of
+being persisted. The mental model is `erl -eval` or `escript`, not a
+scripting engine. Tests (`test/**/*_test.exs`) and config files stay `.exs`;
+everything shipped stays `.ex`.
+
+There is a third case worth knowing, because it catches people migrating: a
+`.exs` file sitting inside `lib/` is **silently ignored** by `mix compile`.
+Only `.ex` files there are compiled; the `.exs` is not even a warning. If you
+are porting a module and nothing appears in `ebin/`, check the extension before
+you check anything else.
+
+The rule in one line: **`.exs` is a load-and-run format for things Mix should
+not own** — tests, scripts, `config/*.exs`, `mix.exs`. Anything Mix *should*
+own, including a Mix task, belongs in `lib/mix/tasks/*.ex`.
 
 When you bypass Mix, `elixirc` takes the same options the compiler exposes
 through `mix compile`:
@@ -122,10 +208,12 @@ $ ls ebin
 Elixir.Hello.beam
 ```
 
-Useful flags: `--docs`/`--no-docs` (embed the documentation chunk),
-`--debug-info`/`--no-debug-info` (embed what `abstract_code`
-reconstruction needs — keep it on unless deliberately stripping), and
-`--warnings-as-errors` for CI parity with Ch 07's workflow.
+`elixirc` exposes only the *negative* forms: there is no `--docs` or
+`--debug-info` flag, because both chunks are on by default and you use
+`--no-docs`/`--no-debug-info` to strip them. The compiler switches are
+`--warnings-as-errors`, `--no-docs`, `--no-debug-info`,
+`--ignore-module-conflict`, `--verbose`, and `--profile time`. Everything
+else is configured through `mix.exs` (`:docs`, `:debug_info`).
 
 ## 8.3 What Is Identical at Runtime
 
@@ -165,10 +253,11 @@ iex> Hello.v()
 :second
 ```
 
-Same machinery an Erlang hot upgrade lives inside — `l(Hello)` performs
-the redefine-and-purge dance from an Erlang shell — reached here through
-`defmodule` re-evaluation. Ch 09 §9.8 shows processes being walked across
-versions deliberately, `code_change` and all.
+Same machinery an Erlang hot upgrade lives inside — the redefine-and-purge
+dance your shell's `l(Module)` performs (`l/1` in `erl` comes from the `c`
+module: `` c:l(Hello) ``; in IEx the equivalent is `recompile()`). Here it is
+reached through `defmodule` re-evaluation. Ch 09 §9.8 shows processes being
+walked across versions deliberately, `code_change` and all.
 
 ## 8.4 Where Kernel Meets `:erlang` (BIF Inlining)
 
@@ -211,6 +300,43 @@ struct's field layout into the *using* module (§5.4), so editing
 that pattern-matches it. The graph is derived by the compiler — not
 hand-maintained in a makefile.
 
+Measured, because "correctly triggers" deserves evidence. Two files, `U`
+(defining a struct) and `V`:
+
+```elixir
+# V with a direct struct pattern
+defmodule V do
+  def name_of(%U{name: n}), do: n
+end
+```
+
+Add one field to `U`'s `defstruct` and Mix recompiles **both** files:
+
+```text
+$ mix compile
+Compiling 1 file (.ex)      ← lib/u.ex
+Compiling 1 file (.ex)      ← lib/v.ex, because its pattern no longer matches
+```
+
+Change `V` to a remote call instead, then extend the struct again:
+
+```elixir
+defmodule V do
+  def name_of(u), do: U.name(u)     # no struct pattern in V
+end
+```
+
+```text
+$ mix compile
+Compiling 1 file (.ex)      ← only lib/u.ex
+```
+
+One line of difference, and the cascade disappears. That asymmetry is the
+whole design: a struct *pattern* embeds the layout (so it must be recompiled
+when the layout moves), while a call resolves at runtime and does not. In
+Erlang the equivalent question never arises because records carry no
+compile-time shape at all.
+
 Inspect and manage it:
 
 ```bash
@@ -245,9 +371,15 @@ Erlang.
   command reference behind §8.5's recompilation management
 - [BEAM module docs (`:code`, `:compile`)](https://www.erlang.org/doc/apps/compiler) —
   the Erlang-side view of the same pipeline
-- Exercise idea: compile a tiny `.ex` by hand with
-  `elixirc`, then inspect the `.beam` with
+- [Erlang Efficiency Guide: modules and functions](https://www.erlang.org/doc/system/code_mod.html)
+  — where the Erlang compiler makes the same compile-time vs runtime calls,
+  from the other direction
+- Exercise idea: compile a tiny `.ex` by hand with `elixirc`, then inspect the
+  `.beam` with
   `beam_lib:chunks("Elixir.Hello.beam", [abstract_code])` from an Erlang shell
+- Exercise idea: reproduce §8.5's struct cascade yourself — write `U` with a
+  struct and `V` with a `%U{}` pattern, add a field to `U`, and watch how many
+  files recompile. Then delete the pattern and repeat.
 
 ## Checkpoint
 
@@ -256,6 +388,9 @@ Erlang.
 3. How can an Erlang shell call your Elixir module?
 4. Why does editing a struct's `defstruct` force recompilation of modules
    that merely pattern-match it?
+5. Is `.exs` interpreted? If not, what actually differs from `.ex`?
+6. Which directory does Mix generate rather than expect you to write, and
+   what does `consolidated/` hold?
 
 <details><summary>Answers</summary>
 
@@ -264,10 +399,19 @@ Erlang.
 2. Script: `.exs`. Library module: `.ex`.
 3. Add its `_build/<env>/lib/*/ebin` to the path and call
    `'Elixir.MyModule':fun(Args).` from the Erlang shell (or
-   `:"Elixir.MyModule".fun(args)` from Elixir).
+   `:"Elixir.MyModule".fun(args)` from Elixir). Quoting matters: bare
+   `Hello` in an Erlang shell is a *variable*.
 4. `%Struct{}` patterns embed the field layout at each using module's
    compile time (a compile-time dependency), so dependents must recompile
-   to see the new layout.
+   to see the new layout. §8.5 measures it: adding a field recompiles both
+   files; replacing the pattern with a plain remote call recompiles one.
+5. No — it compiles to bytecode and runs it, just without writing the `.beam`.
+   A `.exs` inside `lib/` is silently ignored by `mix compile`, which is the
+   confusing symptom when a ported module never shows up in `ebin/`.
+6. `ebin/hello.app`, generated from `mix.exs` — there is no `.app.src` and no
+   `src/` directory. `consolidated/` holds protocol dispatch tables built by
+   `mix compile` (Ch 05), which is what turns protocol calls from dynamic
+   lookups into static dispatch.
 </details>
 
 **Next:** [Chapter 9 — Mix, Releases & Running OTP Apps](09-mix-releases-and-running-otp-apps.md)

@@ -1,7 +1,6 @@
 # Lab 5 — Character-Level LSTM: A Tiny Text Generator
 
-A companion to **Chapter 35 — Lab: Character-Level LSTM**. Everything
-before this lab *classified*. This lab *generates*: a small LSTM that
+Everything before this lab *classified*. This lab *generates*: a small LSTM that
 reads a public-domain book one character at a time and then writes
 plausible continuations. It is the smallest possible tour of sequence
 modeling — the same machinery that, scaled up, powers the transformers of

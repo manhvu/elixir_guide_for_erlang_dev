@@ -3,7 +3,7 @@
 `GenServer` is the most used behaviour in Elixir and the least understood:
 most people learn its *callback shapes* and never see the machinery that
 makes them work. You are in a position to skip that gap — you have written
-the raw receive loop yourself (25.7). This chapter opens the box: what
+the raw receive loop yourself (22.7). This chapter opens the box: what
 `:gen_server` actually does for you, one request at a time, and where the
 bodies are buried.
 
@@ -17,7 +17,7 @@ bodies are buried.
 
 ## 23.1 What the Behaviour Buys You
 
-Your hand-rolled counter from 25.7 had a loop, a reply convention, and
+Your hand-rolled counter from §22.7 had a loop, a reply convention, and
 nothing else. Compare what production traffic demands:
 
 | Concern | Hand-rolled loop | `gen_server` |
@@ -82,7 +82,7 @@ Note the discipline points:
 - **`use GenServer` generates `child_spec/1`** so the module can appear
   directly in a supervision tree (Ch 24). It also provides default callbacks
   you have not defined — which is why omitting `handle_info/2` compiles yet
-  leaks (26.5).
+  leaks (23.4).
 - **The API functions never touch state.** They package requests. All state
   lives in the last argument of the callbacks and is returned, not mutated.
 - **`@impl true`** on every callback — typos like `handle_cal` become
@@ -106,7 +106,7 @@ itself, and far cleaner than sending yourself an init message by hand.
 ## 23.3 Anatomy of a `call` — the Real Protocol
 
 `GenServer.call/3` is not magic. It is precisely the monitor-plus-ref
-pattern from 25.4, executed on the caller's side:
+pattern from §22.4, executed on the caller's side:
 
 ```elixir
 # simplified but faithful — what GenServer.call/3 does:
@@ -129,9 +129,16 @@ after
 end
 ```
 
+This is the protocol as it was written for OTP 23 and earlier, and it is
+still the clearest way to think about `call/3`. On OTP 24+ the real
+implementation swaps `ref` for an **alias** (`{self(), alias}` instead of
+`{self(), ref}`) — see §22.4's alias note. The semantics are identical: one
+token identifies one reply, one monitor detects the server's death. Read the
+`ref` version as the model; read the `:gen_server` source for the mechanism.
+
 The server side recognizes the `:"$gen_call"` tag, invokes your
 `handle_call/3`, and sends `{ref, reply}` back. Because the receive matches
-on the unique ref (with the receive-mark optimization from 25.2), a caller
+on the unique ref (with the receive-mark optimization from §22.2), a caller
 waiting on a busy server stays cheap; because it monitors, a dead server is
 detected instantly instead of waiting out a 5-second timeout.
 
@@ -265,12 +272,17 @@ signal:
 | parent/external exit signal, not trapping | **no** — immediate death |
 | killed (`exit(pid, :kill)`) | never — untrappable |
 
-> **From Erlang you know:** older Erlang lore says callbacks that raise skip
-> `terminate`. That changed — modern `gen_server` invokes it for failures
-> too ("always called when server terminates", per the source), with the
-> failure as reason. The rows that still hold are the untrapped-signal ones:
-> nothing outside can run your cleanup unless you asked for the message by
-> trapping.
+> **From Erlang you know:** older Erlang lore says a callback that *raises*
+> skips `terminate/2`. That has not been true for a long time: `:gen_server`
+> invokes `terminate/2` with the reason `{exception_struct, stacktrace}` when a
+> callback raises, whether or not the process traps exits. The rows that
+> still hold are the untrapped-signal ones — an external `exit(pid, reason)`
+> where the target does not trap kills it outright, because nothing can run
+> your cleanup unless you asked for the message by trapping.
+>
+> The practical consequence: `terminate/2` is reliable for *crashes you can
+> catch in your own code*, unreliable for *signals you did not anticipate*.
+> Design for that, not for the myth either way.
 
 This is why servers holding resources (sockets, files, NIF handles) set
 `Process.flag(:trap_exit, true)` in `init/1`, and why supervisors give
@@ -291,15 +303,29 @@ pid = Process.whereis(Stack)
 #=> [:b]                       current state, no code changes needed
 
 :sys.trace(pid, true)          # every message in/out printed to shell
-:sys.statistics(pid, true)     # collect counts/timings
+
+# statistics are OFF until enabled; :get then answers {:ok, :no_statistics}
+:sys.statistics(pid, false)    # explicitly stop collecting
 :sys.statistics(pid, :get)
-#=> %{
-#     start_time: {{2026, 8, 26}, {10, 0, 0}},
-#     messages_in: 3,
-#     messages_out: 2,
-#     reductions: 412
-#   }
+#=> {:ok, :no_statistics}
+
+:sys.statistics(pid, true)     # start collecting
+# ... traffic ...
+:sys.statistics(pid, :get)
+#=> {:ok, [
+#     start_time:   {{2026, 10, 1}, {13, 33, 19}},
+#     current_time: {{2026, 10, 1}, {13, 33, 19}},
+#     reductions:   60,
+#     messages_in:  1,
+#     messages_out: 0
+#   ]}
 ```
+
+Note the shape: it is a **proplist inside an `:ok` tuple**, not a map. Match
+`{:ok, stats}` and `Keyword.get(stats, :messages_in)` rather than reaching
+for `stats.messages_in`. And the counters only move once you have called
+`:sys.statistics(pid, true)` — before that, `:get` returns
+`{:ok, :no_statistics}`.
 
 `Process.info(pid)` remains the X-ray for pressure symptoms:
 `:message_queue_len` climbing means producers outpace handlers;
@@ -321,7 +347,7 @@ Each of these is a production incident with a name:
   `handle_continue`, or go async via `cast`/messages.
 - **Blocking callbacks.** A 200 ms HTTP call inside `handle_call` freezes
   every queued request behind it — and the callers' 5 s timeouts start
-  ticking meanwhile. Fix: defer via Task + deferred reply (26.3), or move
+  ticking meanwhile. Fix: defer via Task + deferred reply (23.3), or move
   the work to dedicated workers.
 - **Unbounded mailbox.** Casting faster than handling turns the mailbox into
   an invisible queue with no backpressure and no observability until the
@@ -331,9 +357,9 @@ Each of these is a production incident with a name:
   and GC times monotonically. Fix: cap, summarize, or externalize (ETS/
   disk).
 - **Reads through a bottleneck.** A cache GenServer answering 20 k reads/s
-  serializes what could be parallel. Fix: `:ets` table owned by a stable
-  process (often a dedicated owner under the supervisor), GenServer only for
-  writes (see Ch 13's Broadway/Ecto notes and the skill's OTP patterns).
+  serializes what could be parallel. Fix: an `:ets` table owned by a stable
+  process (often a dedicated owner under the supervisor), with the GenServer
+  handling only writes (Ch 22 §22.7, Ch 13's Broadway/Ecto notes).
 - **Catching everything in callbacks.** Rescuing around business logic
   converts crashes into corrupted-state zombies — the opposite of let-it-
   crash. Let the supervisor restart clean (Ch 24); rescue only at boundaries.
