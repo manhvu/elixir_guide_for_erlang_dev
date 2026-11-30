@@ -1,0 +1,22 @@
+[book]
+title = "From Erlang to Elixir"
+authors = ["manhvu"]
+description = "A Practitioner's Guide to the BEAM Ecosystem"
+language = "en"
+src = "."
+
+[build]
+build-dir = "book"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/manhvu/elixir_guide_for_erlang_dev"
+edit-url-template = "https://github.com/manhvu/elixir_guide_for_erlang_dev/edit/main/{path}"
+site-url = "/elixir_guide_for_erlang_dev/"
+additional-js = ["mermaid.min.js", "mermaid-init.js"]
+
+[preprocessor]
+
+[preprocessor.mermaid]
+command = "mdbook-mermaid"
