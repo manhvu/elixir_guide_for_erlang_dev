@@ -43,20 +43,9 @@ flowchart TD
 produce archives — deps are plain directories with `ebin/`, the same shape
 you get from `rebar3`. Ch 08 §8.1 shows the tree this produces.)
 
-Everything lands in `_build/<env>/` — the same shape as rebar3's `_build`,
-including the per-profile split you already know.
-
-| Task | rebar3 world | Mix world |
-|------|--------------|-----------|
-| Profiles | `{profiles, [...]}` in rebar.config | `Mix.env()` + `MIX_ENV` |
-| Hooks | `{pre_hooks, ...}` | compiler options, custom compilers |
-| Plugins | rebar3 plugins | Mix tasks published to Hex |
-| Locking | `rebar.lock` | `mix.lock` |
-
-> **From Erlang you know:** Mix evaluates `mix.exs` at every invocation —
-> it is a program, not a config file. Anything you can express in Elixir,
-> you can express in your build. That is Ch 06's metaprogramming paying off
-> in your tooling.
+Build output lands in `_build/<env>/` (see Ch 03 §3.2 for the daily-driver
+map, Ch 08 §8.1 for the tree). The rest of this section is the orchestration
+Mix performs on top.
 
 ## 9.2 Environments: `MIX_ENV`
 
@@ -536,11 +525,8 @@ node) and `remote` (attaches to one already running).
 There is deliberately **no `upgrade` command** — hot upgrades need your
 `.appup` knowledge (§9.8), so Mix leaves driving `release_handler` to you.
 
-`MIX_ENV` is *not* implied by the task. A bare `mix release` builds
-`_build/dev/rel/...`; only `MIX_ENV=prod mix release` produces the prod tree.
-Write the prefix every time — this is the single most common reason a release
-behaves differently than expected, because dev and prod compile different
-`config/*.exs` files and different dependency sets.
+`MIX_ENV` is *not* implied by the task — see §9.2 for the single rule:
+always write the `MIX_ENV=prod` prefix.
 
 Environment variables steer behavior without editing files:
 

@@ -46,13 +46,12 @@ library, HTTP to Ollama/vLLM/TGI, or local Nx/Bumblebee):
 
 ```elixir
 defmodule LLM do
-  @type backend :: :port | :http | :nx
+  @type backend :: :port | :http
 
   def complete(prompt, opts \\ []) do
     case Keyword.get(opts, :backend, :http) do
       :http -> complete_http(prompt, opts)
       :port -> complete_port(prompt, opts)
-      :nx   -> complete_nx(prompt, opts)
     end
   end
 
@@ -78,11 +77,6 @@ defmodule LLM do
   defp complete_port(prompt, _opts) do
     # Port.open({:spawn_executable, "llama-cli"}, ...) → talk stdin/stdout
     {:ok, "port-based response for: #{prompt}"}
-  end
-
-  defp complete_nx(_prompt, _opts) do
-    # Bumblebee.Text.generation serving started locally (Ch 20)
-    {:ok, "nx-based response"}
   end
 end
 
@@ -115,7 +109,8 @@ end
 ```
 
 An HTTP adapter wraps the Req code above; local inference wraps
-`Nx.Serving` (Ch 20). Selection becomes configuration, not code:
+`Nx.Serving` (canonical API: Ch 21 §21.2; Bumblebee models: Ch 20).
+Selection becomes configuration, not code:
 
 ```elixir
 # config/test.exs — no sockets in CI
@@ -139,7 +134,9 @@ Erlang. Same public API, open for extension without touching dispatch.
 ## 28.3 Streaming Into LiveView
 
 Ollama streams NDJSON. With Req, `into: :self` makes the response body a
-lazy enumerable — a perfect fit. Two things to know about the modern `Req`
+lazy enumerable — a perfect fit. (For local `Nx.Serving` token-by-token
+streaming, the canonical API is Ch 21 §21.2 `Nx.Serving.streaming/1` —
+this section covers only the HTTP/Ollama transport.) Two things to know about the modern `Req`
 shape: the body becomes a `%Req.Response.Async{}` struct (which *implements*
 `Enumerable`, so you iterate it rather than pattern-matching a "stream"), and
 `into: :self` delivers messages to the calling process, so consume it there or
@@ -331,31 +328,16 @@ not just per attempt. Four guardrails worth bolting on early:
 
 ### Zero-Shot Intent Routing: Classify Before You Generate
 
-The cheapest request is the one that never needs generation. A zero-shot
-classifier routes utterances to handlers using labels that are *data* —
-no training run, no redeploy when the taxonomy changes:
+The cheapest request is the one that never needs generation. Canonical
+code lives in Ch 20 §20.3 (`bart-large-mnli`,
+`Bumblebee.Text.zero_shot_classification/3` + `Nx.Serving.run/2`) — this
+chapter keeps only the integration rules:
 
-```elixir
-{:ok, model_info} = Bumblebee.load_model({:hf, "facebook/bart-large-mnli"})
-{:ok, tokenizer} = Bumblebee.load_tokenizer({:hf, "facebook/bart-large-mnli"})
-
-labels = ["New booking", "Update booking", "Cancel booking", "Refund", "Complaint"]
-
-serving = Bumblebee.Text.zero_shot_classification(model_info, tokenizer, labels)
-
-Nx.Serving.run(serving, "I need a room with two beds for tomorrow")
-#=> %{predictions: [%{label: "New booking", score: 0.92}, ...]}
-```
-
-Mechanically this is natural-language inference: the input becomes the
-premise, each label becomes a "This text is about {label}" hypothesis, and
-entailment scores are normalized across labels — one forward pass per
-label, ~400M params, no fine-tuning ever. Three integration rules:
-
-1. **Gate on confidence** — route argmax only above a calibrated threshold;
+1. **Labels are config** — add `"Flight status"` by appending one string;
+   version the label list like any interface contract. No training run,
+   no redeploy when the taxonomy changes.
+2. **Gate on confidence** — route argmax only above a calibrated threshold;
    below it, fall through to the LLM or a human queue.
-2. **Labels are config** — add `"Flight status"` by appending one string;
-   version the label list like any interface contract.
 3. **Compose with the agent loop (§28.7)** — classification is the decider's
    first stage: known intents dispatch straight to tools; open-ended text
    escalates to full generation.

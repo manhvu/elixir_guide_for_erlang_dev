@@ -14,7 +14,9 @@ primitives you already know.
 
 ## 14.1 The Abstraction Ladder
 
-Place every tool on one ladder — from the metal up:
+Place every tool on one ladder — from the metal up. (Oban and
+Broadway/GenStage are canonical in Ch 13; here they appear only as rungs
+for contrast — no re-teaching.)
 
 | Rung | Concern | Hand-written OTP shape | Reach for |
 |------|---------|------------------------|-----------|

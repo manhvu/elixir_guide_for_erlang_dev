@@ -62,24 +62,18 @@ Consequences worth internalizing:
 
 ## 17.2 Setup
 
-Everything in this chapter runs in a Livebook cell (or `iex` after
-`Mix.install` has executed once per session):
-
 ```elixir
 Mix.install([
   {:nx, "~> 0.13"},
   {:exla, "~> 0.13"}
-  # {:emlx, "~> 0.4"}   # Apple Silicon alternative to EXLA — see note
 ])
+
+Nx.global_default_backend(EXLA.Backend)
 ```
 
-First evaluation compiles dependencies (slow); later cells are instant. If
-you skip a native backend entirely, plain `{:nx, "~> 0.13"}` alone works
-everywhere on `Nx.BinaryBackend`.
-
-Add `emlx` **only on Apple Silicon**. Pulling it into a Linux CI job
-downloads a whole MLX toolchain you will never invoke there, since EXLA
-covers CPU on every platform (Ch 18).
+Backend selection, scopes, and the EXLA/EMLX rule are canonical in Ch 18
+§18.3+§18.6 — see there for per-process vs global, Apple Silicon notes,
+and the Benchee harness (§18.8).
 
 ## 17.3 Tensor Basics
 
@@ -243,7 +237,7 @@ first hit pays compilation; steady-state dispatch is a cache lookup keyed by
 shape/type signature.
 
 Compilers: `EXLA` (production CPU/GPU), `EMLX` (Apple Silicon),
-`Nx.Defn.Evaluator` (pure-Elixir debugging interpreter), `Nx.Defn.Debug`.
+`Nx.Defn.Evaluator` (pure-Elixir debugging interpreter).
 
 ### Why a Restricted Language Pays
 
@@ -365,73 +359,14 @@ for you.
 | Tip | Why |
 |-----|-----|
 | Use `defn` | JIT to XLA/MLX — 10–100x vs pure Elixir |
-| Pick the right backend | BinaryBackend to debug; EXLA/EMLX for speed (Ch 18) |
+| Pick the right backend | BinaryBackend to debug; EXLA/EMLX for speed (canonical rule: Ch 18 §18.3+§18.6) |
 | Batch operations | GPU utilization; avoid scalar loops |
 | Keep data on device | Don't `Nx.to_flat_list` in hot paths |
 | Use bf16 | Half memory, faster on modern GPUs / Apple Silicon |
-| Compile with fixed shapes | a `Nx.template/2` lets XLA specialize per shape |
-| Read the fused graph | `print_expr/1` from `Nx.Defn.Kernel`, *inside* a `defn` |
 
-Specializing on shape is what `defn`'s JIT cache keys on, and it is the layer
-*below* Bumblebee's `compile:` / `Nx.Serving` options — those keys specialize
-on a **batch key**, not on a raw shape:
-
-```elixir
-# raw defn: specialize on templates for EVERY argument, then compile once
-x_t = Nx.template({32, 784}, :f32)
-w1_t = Nx.template({784, 256}, :f32)
-b1_t = Nx.template({256}, :f32)
-w2_t = Nx.template({256, 10}, :f32)
-b2_t = Nx.template({10}, :f32)
-
-compiled =
-  Nx.Defn.compile(&MathOps.mlp/2, [x_t, %{w1: w1_t, b1: b1_t, w2: w2_t, b2: b2_t}],
-                  compiler: EXLA)
-
-compiled.(real_x, real_params)   # a callable, cached by shape
-```
-
-Note the params argument is a map — `mlp/2` reads `params.w1` etc, and a map
-is an `Nx.Container`, so the whole structure is part of the specialization
-key. A `compile/3` list must cover every argument, or the resulting closure
-raises when called with the missing one.
-
-And to see the graph the compiler will build, print the expression from
-*inside* the `defn`. `import Nx.Defn` injects `Nx.Defn.Kernel` into the
-body, so `print_expr/1` is available bare and takes an already-built
-expression — not a capture plus templates:
-
-```elixir
-defmodule MathOps do
-  import Nx.Defn
-
-  defn traced(x) do
-    y = Nx.multiply(x, 2)
-    print_expr(y)      # prints #Nx.Tensor< Nx.Defn.Expr ... >
-    Nx.add(y, 1)
-  end
-end
-```
-
-Verified output shape:
-
-```text
-#Nx.Tensor<
-  f32[2]
-
-  Nx.Defn.Expr
-  parameter a:0       f32[2]
-  b = multiply 2, a   f32[2]
->
-```
-
-Two things that do *not* work: passing a capture plus templates to
-`print_expr` (`print_expr/2`'s second argument is `IO.inspect` options,
-not a template list), and `Nx.Defn.Debug` as a debugging entry point
-(`@moduledoc false`; it is a private compiler shim).
-
-If a benchmark varies shapes, you are timing the compiler — see the harness
-in Ch 18 §18.8.
+Per-shape JIT cache keys, `batch_keys` vs raw shapes, and the Benchee
+harness are canonical in Ch 18 §18.3+§18.8 — measure there, not here.
+If a benchmark varies shapes, you are timing the compiler.
 
 ## 17.7 Serialization and Named Axes
 

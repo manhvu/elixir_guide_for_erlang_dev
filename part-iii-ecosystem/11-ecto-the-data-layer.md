@@ -420,45 +420,13 @@ flowchart LR
     GOOD["preload: :author<br/>once"] ---|">exactly 2 queries"| OK["constant query count"]
 ```
 
-### Six More Calls You Will Need Immediately
+### A Few More Calls You'll Meet on Day Two
 
-These are the ones every Erlang dev reaches for and then has to look up:
-
-```elixir
-# nested writes — insert/update parent and children in one transaction
-Repo.transaction(fn ->
-  post = Repo.insert!(post_changeset)
-  Repo.insert_all!(Tag, tags_for(post))
-end)
-
-# cast_assoc vs put_assoc: cast_* takes user params through the changeset
-# (validated); put_* takes already-built structs (trusted).
-#   cast_assoc(changeset, :comments, params)      # validate
-#   put_assoc(changeset, :comments, [%Comment{}])  # insert as-is
-
-# enum-typed field, validated against the DB's CREATE TYPE
-field :status, Ecto.Enum, values: [:draft, :published, :archived]
-
-# streaming a large table without holding it all in memory
-Repo.transaction(fn ->
-  Repo.stream(query, max_rows: 10_000) |> Enum.each(&process/1)
-end)
-
-# row lock inside a transaction — SELECT ... FOR UPDATE
-Repo.transaction(fn ->
-  {:ok, account} = Repo.one(from a in Account, where: a.id == ^id, lock: "FOR UPDATE")
-  Repo.update!(account_changeset)
-end)
-
-# ask the planner what it will actually do (Postgres/MySQL)
-{result, _} = Repo.with_log(fn -> Repo.all(query) end)
-```
-
-`Repo.transaction/1` is a function with a real transaction around it, so
-`Repo.stream` and `lock:` only behave as documented inside one — outside, each
-`Repo.*` call is its own implicit transaction on a pooled connection. That is
-also why a `stream` outside a transaction can hand you two different
-connection snapshots.
+`cast_assoc` (validate nested params) vs `put_assoc` (attach trusted
+structs), `Ecto.Enum` for DB-backed enums, `Repo.stream` (inside a
+transaction — outside, each call is its own implicit transaction),
+row locks (`lock: "FOR UPDATE"`), and `Ecto.Multi` for composed
+multi-step transactions (see Explore More). Full signatures: hexdocs.
 
 ### Many-to-Many with join_through
 

@@ -16,21 +16,9 @@ language constructs.
 
 ## 6.1 What Compilers Actually Do With Your Code
 
-Before macros, fix the compilation picture:
-
-```mermaid
-flowchart TD
-    SRC["Elixir source (.ex)"] --> PARSE["Parse → AST"]
-    PARSE --> EXP["Macro expansion<br/>← compile-time code generation"]
-    EXP --> LOWER["Lowered to BEAM code"]
-    LOWER --> BEAM["BEAM bytecode (.beam)"]
-    BEAM --> VM["BEAM VM / OTP"]
-```
-
-Macros are functions that run **during expansion**: they receive quoted code,
-return transformed/generated code. Everything downstream never knew they
-existed. Ch 08 expands this picture; here you only need the stage where
-macros live.
+Before macros, fix the compilation picture — the full pipeline diagram is
+canonical in Ch 08 §8.1. In one line: source → AST → macro expansion (this
+chapter) → BEAM bytecode → VM.
 
 ## 6.2 A Minimal Macro
 

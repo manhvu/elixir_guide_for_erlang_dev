@@ -439,74 +439,11 @@ shows exactly what gets injected).
 
 ## 5.4 Structs in Idiomatic Use
 
-Chapter 2 covered struct syntax. Here is how they combine with the above in
-a realistic service module:
-
-```elixir
-defmodule MyApp.Accounts.User do
-  @enforce_keys [:id]
-  defstruct [:id, name: "", email: ""]
-
-  # Constructor — the ONLY sanctioned way to build one with attrs.
-  # %__MODULE__{} not %User{}: the struct is MyApp.Accounts.User, and
-  # `%User{}` would compile to a top-level `User` that does not exist.
-  def new(id, attrs \\ %{}) do
-    %__MODULE__{id: id}
-    |> struct!(attrs)          # validated update, raises on unknown keys
-  end
-
-  # Multi-clause domain logic pattern-matching on shape — record guards reborn:
-  def display_name(%__MODULE__{name: ""} = user),
-    do: String.split(user.email, "@") |> hd()
-
-  def display_name(%__MODULE__{name: name}), do: name
-end
-```
-
-Notes worth internalizing:
-
-- Multi-clause functions pattern-match structs exactly like records —
-  `%User{name: nil}` clauses replace `#user{name = undefined}` guards.
-- `__MODULE__` inside its own module keeps copy-paste renames painless.
-- `struct!/2` updates only existing keys — an unknown key raises `KeyError`
-  at the call site instead of silently growing the struct.
-- Updating uses `%{user | field: value}` — never mutates, returns new struct;
-  the update syntax raises on unknown fields, catching typos like
-  `%{user | emial: ...}` immediately.
-
-The update syntax carries one invariant worth stating explicitly: it can
-only ever produce the SAME struct type. The `__struct__` tag rides along,
-the field set is fixed at compile time, and unknown fields raise `KeyError`
-instead of growing the map:
-
-```elixir
-iex> user = %MyApp.Accounts.User{id: 1}
-iex> %{user | email: "ada@x.io"}       # typed update — still a %User{}
-%MyApp.Accounts.User<...>
-iex> %{user | emial: "typo"}
-** (KeyError) key :emial not found in: %MyApp.Accounts.User<...>
-```
-
-> **Watch the escape hatch:** `Map.put(user, :mystery_field, 1)` bypasses
-> that guarantee — the result still claims to be a `%User{}`, but carries a
-> field `defstruct` never declared, and downstream `%User{}` matches accept
-> it silently. Stay in update syntax and `struct!/2` around typed data; use
-> raw `Map` functions only at edges you control.
+Canonical syntax lives in Ch02 §2.3 (`defmodule User` with `@enforce_keys`, `defstruct`, `%User{}` match, `%{user | age: 30}` update) — not repeated here. Idioms on top of it: construct via `%__MODULE__{id: id} |> struct!(attrs)` (raises on unknown keys); update via `%{user | field: v}` (same-type only, `KeyError` on typos); avoid `Map.put/3` on structs (silently grows undeclared fields).
 
 ## 5.5 The Process Toolbox You Don't Have to Build
 
-The Kernel docs group the standard library's process-based modules together —
-these are the OTP patterns you'd otherwise hand-roll in Erlang, now
-battle-tested and documented:
-
-```mermaid
-flowchart TD
-    SUP["Supervisor<br/>crash boundary"] --> GS["GenServer<br/>generic client/server state"]
-    SUP --> AG["Agent<br/>minimal state holder"]
-    SUP --> TS["Task.Supervisor<br/>one-shot async work"]
-    TS --> T["Task<br/>async + await"]
-    REG["Registry<br/>key → process lookup"] -.-> SUP
-```
+Map, not manual — thin wrappers over `spawn`/`gen_server`/`supervisor` you already know. Canonical homes: Ch22 (processes/ETS/`Registry`), Ch23 (`GenServer`/`Agent`), Ch24 (`Supervisor`/`Task.Supervisor`/`DynamicSupervisor`).
 
 | Module | What it gives you | Erlang equivalent you'd write |
 |--------|-------------------|-------------------------------|
@@ -518,185 +455,15 @@ flowchart TD
 | `Registry` | key→process lookup, local names | gproc-style registry |
 | `Application` | start/stop/config lifecycle | application callback module |
 
-All runnable immediately:
-
-```elixir
-# Agent: state without writing handle_call
-{:ok, pid} = Agent.start_link(fn -> 0 end)
-Agent.update(pid, &(&1 + 1))
-Agent.get(pid, & &1)                 #=> 1
-
-# Task: fire-and-await
-task = Task.async(fn -> Enum.sum(1..100) end)
-Task.await(task)                     #=> 5050
-
-# Supervised task that survives caller crashes:
-{:ok, sup} = Task.Supervisor.start_link(name: MyApp.TaskSup)
-Task.Supervisor.async_nolink(MyApp.TaskSup, fn -> :expensive_work end)
-
-# Registry: name a process by an arbitrary key (gproc-style lookup).
-{:ok, _} = Registry.start_link(keys: :unique, name: MyApp.Reg)
-Registry.register(MyApp.Reg, "user:1", nil)        # register *this* process
-{:via, Registry, {MyApp.Reg, "user:1"}}             # hand that as a GenServer name
-GenServer.whereis({:via, Registry, {MyApp.Reg, "user:1"}})  #=> pid of the owner
-```
-
-For processes created on demand rather than at boot, pair `Registry` with
-`DynamicSupervisor` — same pattern as Ch 24 §24.4, where `start_child/2`
-takes an `:id` you choose:
-
-```elixir
-{:ok, pid} =
-  DynamicSupervisor.start_child(
-    MyApp.SessionSup,
-    Supervisor.child_spec({MyApp.Session, session_id}, id: session_id)
-  )
-```
-
-> **From Erlang you know:** these are thin, well-documented wrappers over
-> exactly the `spawn`/`gen_server`/`supervisor` calls you already write.
-> Reading their source is a good early exercise — each is a few hundred
-> lines. Note also Kernel's own primitives: `spawn/spawn_link/
-> spawn_monitor/3`, `send/2`, `exit/1`, `throw/1`, `self/0` — identical to
-> their Erlang counterparts.
-
-Choosing guidance: reach for `Agent` when a plain GenServer would hold state
-and nothing else; `Task` for fire-and-collect work; skip straight to
-`GenServer` when there are multiple message kinds or timers. None of these
-replace ETS for shared read-heavy caches (same rule as Erlang).
+Reach for `Agent` for state-only, `Task` for fire-and-collect, `GenServer` for message kinds/timers; none replace ETS for read-heavy caches (Ch22).
 
 ### 5.5.1 Agent — State Without a Server
 
-The demo above shows two of Agent's three access modes. The full picture:
-
-```elixir
-{:ok, pid} = Agent.start_link(fn -> 0 end)
-
-# get: read-only — the fun receives state, returns a value
-Agent.get(pid, & &1)                          #=> 0
-
-# update: write-only — the fun returns the new state
-Agent.update(pid, &(&1 + 1))                  # state is now 1
-
-# get_and_update: atomic read-modify-write — the fun returns
-# {value_to_caller, new_state}, both decided INSIDE the agent
-Agent.get_and_update(pid, fn n -> {n * 10, n + 1} end)  #=> 0
-Agent.get(pid, & &1)                          #=> 1
-
-# cast: fire-and-forget update, caller never learns when it ran
-Agent.cast(pid, &(&1 + 1))
-```
-
-`get_and_update` is the one to internalize: because the pair is computed
-inside the agent process, "read the current value and change it" is one
-atomic step — no read-then-write race between clients. The same shape you'd
-give a `gen_server`'s `handle_call` returning both reply and new state.
-
-Callbacks run **in the agent process**, serializing all clients. A slow or
-raising fun blocks everyone — and a raise kills the agent, exactly like a
-crashing `handle_call` kills a `gen_server`:
-
-```elixir
-defmodule MyApp.Counter do
-  use Agent
-
-  def start_link(init), do: Agent.start_link(fn -> init end, name: __MODULE__)
-end
-
-{:ok, _} = Supervisor.start_link([{MyApp.Counter, 42}], strategy: :one_for_one)
-Agent.get(MyApp.Counter, & &1)                #=> 42
-try do
-  Agent.update(MyApp.Counter, fn _ -> raise "bad" end)
-catch
-  :exit, _ -> :ok                             # caller catches the agent exit
-end
-Agent.get(MyApp.Counter, & &1)                #=> 42 — again
-```
-
-The second `get` returning 42 is the lesson: the supervisor restarted the
-agent from its `start_link` fun, so every mutation since startup is gone.
-Agent state is restartable-ephemeral — important state needs persistence
-or belongs in a stateful GenServer with `handle_continue` recovery (Ch 23).
-
-In production you wrap the PID behind a named module API instead of passing
-raw PIDs around:
-
-```elixir
-defmodule MyApp.Counter do
-  use Agent
-
-  def start_link(init), do: Agent.start_link(fn -> init end, name: __MODULE__)
-  def inc(by), do: Agent.cast(__MODULE__, &(&1 + by))
-  def value, do: Agent.get(__MODULE__, & &1)
-end
-```
-
-(`start_link/1` above is defined once in §5.5.1 — shown again here only to
-keep the wrapper complete.)
-
-| Need | Reach for |
-|------|-----------|
-| State, nothing else; simple get/set | `Agent` |
-| Timers, multiple message kinds, complex transitions | `GenServer` (Ch 23) |
-| Read-heavy shared data, must survive crashes | `:ets` (Ch 22) — no serialization, no callbacks |
+Pointer — `get`/`update`/`get_and_update` (atomic read-modify-write in the agent) plus named-wrapper pattern. Canonical home: Ch23.
 
 ### 5.5.2 Task — The Failure Matrix
 
-`Task.async` + `await` is the happy path. What matters for real systems is
-what happens on the three unhappy paths — crash, timeout, and caller death.
-Each variant answers one question: *who dies with the failure?*
-
-```elixir
-# 1. Plain async: linked. A task crash KILLS THE CALLER too.
-task = Task.async(fn -> exit(:boom) end)
-Task.await(task)
-#=> the caller exits with :boom — the link propagates the exit
-
-# 2. await with a timeout: the CALLER exits, not the task
-task = Task.async(fn -> Process.sleep(10_000) end)
-Task.await(task, 100)
-#=> exits the caller: {:timeout, {Task, :await, [task, 100]}}
-#   the task keeps running unobserved in the background
-
-# 3. Supervised + nolink: failure arrives as a VALUE, caller survives
-{:ok, _} = Task.Supervisor.start_link(name: MyApp.TaskSup)
-task = Task.Supervisor.async_nolink(MyApp.TaskSup, fn -> exit(:boom) end)
-
-case Task.yield(task, 5_000) || Task.shutdown(task) do
-  {:ok, result} -> result                  # completed in time
-  {:exit, reason} -> {:error, reason}      # crashed — we did not
-  nil -> {:error, :timeout}                # yield timed out, shutdown killed it
-end
-```
-
-The `yield/2 || shutdown/1` pair is the workhorse: `Task.yield/2` waits up
-to the timeout and returns `{:ok, _}`, `{:exit, _}`, or `nil` — a value you
-pattern-match, never an exit. `Task.shutdown/1` cleans up the straggler
-when the yield gave up. Ch 26 builds saga error handling directly on this
-triple; Ch 28's fan-out uses its bounded cousin:
-
-```elixir
-# Many items, bounded concurrency, per-item timeout:
-results =
-  prompts
-  |> Task.async_stream(&LLM.complete/1,
-      max_concurrency: 16, timeout: 30_000, on_timeout: :kill_task)
-  |> Enum.map(fn
-    {:ok, result} -> result
-    {:exit, reason} -> {:error, reason}
-  end)
-```
-
-`max_concurrency` bounds how many run **at once** — verified easily by
-counting concurrent executions inside the fun. It is a parallelism bound,
-not a rate limit: an API that allows 10 requests/second still needs retry
-handling (§28.4's `retry: :transient`) even at `max_concurrency: 1`.
-
-| Situation | Use |
-|-----------|-----|
-| Quick parallel work, caller *wants* to die on failure | `Task.async` + `await` |
-| Failure must be a value; caller outlives crashes | `Task.Supervisor.async_nolink` + `yield/shutdown` |
-| Bounded parallel map over many items | `Task.async_stream` + `max_concurrency` |
+Pointer — `async`/`await` (linked, caller dies) vs `Supervisor.async_nolink` + `yield`/`shutdown` (failure as value) vs `async_stream(max_concurrency:)` (parallelism bound, not rate limit). Canonical homes: Ch24 (supervision), Ch26/Ch28 (sagas/fan-out).
 
 ## Explore More
 
@@ -713,9 +480,9 @@ handling (§28.4's `retry: :transient`) even at `max_concurrency: 1`.
 - Exercise idea: implement the same "pluggable serializer" twice — once as a
   behaviour with two modules, once as a protocol with two impls — then note
   which version made the *caller's* life easier and why
-- Exercise: reproduce §5.5.2's failure matrix in `iex` — a crashing
+- Exercise: reproduce Ch24's failure matrix in `iex` — a crashing
   `Task.async`, an `await` timeout, and an `async_nolink` + `yield` — and
-  observe who dies in each case before reading the comments
+  observe who dies in each case
 
 ## Checkpoint
 

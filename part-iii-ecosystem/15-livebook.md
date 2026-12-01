@@ -181,46 +181,21 @@ token = System.fetch_env!("LB_GITHUB_TOKEN")
 Secrets never appear in notebook text, so `.livemd` files stay commit-safe —
 the same discipline as `runtime.exs` env lookups (Ch 09), one level down.
 
-## 15.6 Executable Knowledge
+## 15.6 Executable Knowledge → Deployable Apps
 
 > **Markdown + Code + Data + Visualization + Runtime = executable knowledge**
 
 The intended learning loop: read a chapter here, prototype its ideas in a
 scratch notebook, tweak cells until the concepts click, then keep your
-annotated copy. Notebooks
-you save after an incident become the next engineer's debugging runbook —
-institutional memory that actually executes.
+annotated copy. Notebooks you save after an incident become the next
+engineer's debugging runbook — institutional memory that actually executes.
 
-### A Runbook in Five Lines
-
-Kino controls turn notebooks into interactive ops tools — inputs, buttons,
-and outputs wired to whatever the incident needs:
-
-```elixir
-threshold = Kino.Input.number("Queue depth threshold", default: 500)
-run = Kino.Control.button("Audit queues")
-
-Kino.listen(run, fn _event ->
-  for {queue, len} <- MyApp.Oban.audit(),
-      len > Kino.Input.read(threshold) do
-    IO.puts("#{queue}: #{len} pending — investigating")
-  end
-end)
-```
-
-Click the button during an incident; the notebook remembers the parameters
-afterward. Compare with scrolling a shell history nobody can rerun.
-
-## 15.7 Livebook Apps: The Reason Teams Keep It
-
-A notebook you *run* is a debugging tool. A notebook with `inputs` and
-buttons, deployed as a small internal app, is a tool other people use without
-knowing Elixir. From the File menu: **"Deploy as App"** turns the current
-notebook into a standalone web app — form inputs, buttons, rendered outputs,
-no Livebook UI. Commit the `.livemd` beside your code and the "app" is
-reviewable in a pull request like anything else.
-
-The pattern that pays off operationally:
+Kino controls turn notebooks into interactive ops tools — and, from the File
+menu, **"Deploy as App"** turns the same notebook into a standalone web app
+(form inputs, buttons, rendered outputs, no Livebook UI). Commit the
+`.livemd` beside your code and the "app" is reviewable in a pull request.
+That progression (script → notebook → deployed app) is the argument for
+Livebook in a team.
 
 ```elixir
 # inputs cell — typed parameters the user fills in
@@ -236,11 +211,9 @@ Kino.Control.button("Run report")
 end)
 ```
 
-The result is a deployable internal tool: run a backfill, regenerate a
-report, trigger a reindex — by someone who has never opened IEx. That
-progression (script → notebook → deployed app) is the argument for Livebook
-in a team, and it is the reason to keep `.livemd` files in version control
-rather than in a personal scratch directory.
+Click the button during an incident; the notebook remembers the parameters
+afterward. The result is a deployable internal tool — run a backfill,
+regenerate a report, trigger a reindex — by someone who has never opened IEx.
 
 ## Explore More
 

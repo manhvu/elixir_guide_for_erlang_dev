@@ -165,9 +165,12 @@ real fleets:
 
 ## 21.3 Case Study: A Production MNIST Serving App
 
-The blueprint: a Phoenix app that trains an Axon MLP via a mix task,
-persists weights, and serves predictions through a supervised `Nx.Serving`.
-Assemble it from parts you already know:
+The blueprint: a Phoenix app that trains an Axon MLP (model + training are
+canonical in Ch 19 — not repeated here), persists weights, and serves
+predictions through a supervised `Nx.Serving`. Serving API details
+(`run` vs `batched_run`, `batch_size`/`batch_timeout`, streaming,
+telemetry native units, `backend_copy`, `Nx.Batch`) are canonical in
+§21.2 above.
 
 ```bash
 mix phx.new mnist_phoenix --live
@@ -175,19 +178,10 @@ cd mnist_phoenix
 # add deps: {:axon, "~> 0.8"}, {:exla, "~> 0.13"}, {:scidata, "~> 0.1"}
 ```
 
-Four ML modules carry the entire design — `ML.Model` is Ch 19 in module
-form; the other three apply §21.2 to real lifecycle concerns. Once running,
-the interfaces look like this:
-
 ```bash
 mix mnist.train --epochs 10        # trains + saves weights to priv/models/
-# mix mnist.retrain --epochs 5     # continue from the saved model
 
 mix phx.server                     # http://localhost:4000 → draw a digit
-
-curl -X POST http://localhost:4000/api/predict \
-  -H 'content-type: application/json' \
-  -d '{"image":"<base64-encoded-784-byte-image>"}'
 ```
 
 ### The supervision tree
@@ -218,26 +212,10 @@ flowchart TD
     SUP --> EP["Web.Endpoint<br/>HTTP last, as usual"]
 ```
 
-### Layer by layer
+### ServingManager: degrade on boot, validate at the boundary
 
-**`ML.Model`** — pure model definition & data prep (`Axon.input → dense →
-dropout → dense → softmax`; MNIST download/normalize/one-hot; `train`,
-`evaluate`, `build_predict_fn`). Same content as Ch 19, in module form.
-
-**`ML.Persistence`** — saves `Axon.ModelState` to `priv/models/` via
-`:erlang.term_to_binary`, with explicit encode/decode for tensors:
-
-```elixir
-defp encode_term(%Nx.Tensor{} = tensor),
-  do: {:tensor, Nx.type(tensor), Nx.shape(tensor), Nx.to_binary(tensor)}
-
-defp decode_term({:tensor, type, shape, binary}),
-  do: binary |> Nx.from_binary(type) |> Nx.reshape(shape)
-```
-
-Plus JSON metadata (`saved_at`) alongside.
-
-**`ML.ServingManager`** — GenServer owning the lifecycle:
+**`ML.ServingManager`** — GenServer owning the lifecycle (model definition
+and training stay canonical in Ch 19 — not re-taught here):
 
 ```elixir
 # config/runtime.exs — the backend is selected ONCE, for the whole node
@@ -263,160 +241,38 @@ failed start — decide per app, and be deliberate either way.)
 Also handles `:status` calls and `{:retrain, opts}` — retraining can happen
 live without restarting the endpoint.
 
-**`ML.Serving`** — starts the batched serving, decodes the wire format, and
-exposes typed entry points. The `curl` above posts base64; nothing decodes it
-yet, and that glue is the part you always end up writing:
+### Warmup / telemetry checklist
 
-```elixir
-@serving_name :mnist_classifier
-@batch_size 32
-@batch_timeout 5
-
-# The controller hands a base64 string; tensors must never come from JSON.
-defp decode_image!(%{"image" => b64}) when is_binary(b64) do
-  b64
-  |> Base.decode64!()
-  |> Nx.from_binary(:u8)
-  |> Nx.reshape({1, 784})
-  |> Nx.as_type(:f32)
-  |> Nx.divide(255)
-end
-
-# ...and the response goes back out as labels + confidence, never raw logits.
-defp encode_prediction(logits) do
-  %{label: Nx.to_number(Nx.argmax(logits, axis: 1)),
-    confidence: logits |> Nx.exp() |> Nx.sum(axis: 1) |> Nx.to_flat_list()}
-end
-```
-
-Then the serving itself:
-
-```elixir
-def start_serving(model, params) do
-  predict_fn = Model.build_predict_fn(model)
-  serving_params = Nx.backend_copy(params, Nx.BinaryBackend)
-
-  # Nx.Serving.jit/2 IS `new/1` with the jit wrapper already applied —
-  # do not call new/1 on its result.
-  {:ok, _} =
-    Nx.Serving.jit(fn batch -> predict_fn.(serving_params, batch) end)
-    |> Nx.Serving.process_options(batch_size: @batch_size, batch_timeout: @batch_timeout)
-    |> then(&Nx.Serving.start_link(name: @serving_name, serving: &1))
-
-  {:ok, params}
-end
-```
-
-The callback passed to `Nx.Serving.jit/1` takes one argument — the
-`%Nx.Batch{}` — and `jit/2` is literally `new(fn opts -> Nx.Defn.jit(fun, opts) end)`.
-Do not re-wrap its result with `new/1`; that expects a *function*, not an
-`%Nx.Serving{}`.
-
-The batch-keyed form `Nx.Serving.new(fn key, opts -> ... end)` is only worth
-the extra indirection once you actually produce keys with `Nx.Batch.key/2`
-and declare `batch_keys:` in `process_options` (see `Nx.Serving`'s docs for
-the two-key example). Without a key producer, the batch key is dead
-complexity — and Bumblebee does pass keys, which is why its path hits that
-EMLX incompatibility in Ch 18.
-
-**Serving input is a `%Nx.Batch{}`, not a tensor.** That is why every caller
-goes through `Nx.Batch.concatenate/1` — it adds the batch axis and marks the
-structure as batched:
-
-```elixir
-def predict_single(image) do
-  image
-  |> ensure_batch_dim()                                       # {784} → {1, 784}
-  |> then(&Nx.Batch.concatenate([&1]))
-  |> Nx.Serving.batched_run(@serving_name)
-  |> Nx.argmax(axis: 1)
-  |> Nx.to_number()
-end
-
-def predict_batch(images) do
-  images
-  |> ensure_batch_dim()
-  |> then(&Nx.Batch.concatenate([&1]))
-  |> Nx.Serving.batched_run(@serving_name)
-  |> Nx.argmax(axis: 1)
-  |> Nx.to_flat_list()
-end
-
-# Shape validation lives at the boundary — and it is only useful if the
-# helper actually exists. Here it is:
-defp ensure_batch_dim(t) when is_struct(t, Nx.Tensor) do
-  case Nx.rank(t) do
-    1 -> Nx.new_axis(t, 0)      # {784} → {1, 784}
-    2 -> t                      # already {B, 784}
-    r -> raise ArgumentError, "expected {784} or {B, 784}, rank #{r}"
-  end
-end
-```
-
-Without that guard a single image arrives as `{784}`, the model's first
-`Nx.dot` broadcasts against a weight matrix expecting a batch dim, and you
-get a shape error 200ms downstream instead of a clear message at the edge.
-
-**`Mix.Tasks.Mnist.Train` / `Mnist.Retrain`** — ops tasks wrapping the same
-modules:
-
-```bash
-mix mnist.train --epochs 20 --batch-size 128
-```
-
-Tasks call `Trainer.train_and_save/1` → prepare data → train → evaluate →
-persist.
-
-### Telemetry Wiring and Warmup
-
-Attach handlers once at boot — the events carry batch sizes and latencies,
-ready for LiveDashboard or any metrics backend:
-
-```elixir
-:telemetry.attach_many(
-  "serving-metrics",
-  [
-    [:nx, :serving, :execute, :stop],
-    [:nx, :serving, :preprocessing, :stop],
-    [:nx, :serving, :postprocessing, :stop]
-  ],
-  fn event, measurements, _meta, _cfg ->
-    Logger.info("#{inspect(event)}: #{inspect(measurements)}")
-  end,
-  nil
-)
-```
-
-One operational subtlety: compilation is per-boot and per-shape-signature.
-The first real request after a deploy pays it — so health checks should send
-a synthetic prediction (a zeros tensor works) before marking the node ready.
-Kubernetes users know this as a readiness probe; here it doubles as JIT
-warmup.
+- **Validate at the boundary:** rank, dtype, and size checks before
+  `Nx.Batch.concatenate/1` — a `{784}` single image needs `Nx.new_axis/2`
+  to `{1, 784}` or the model's first `Nx.dot` fails downstream.
+- **Batching knobs live next to the serving** (`batch_size`/`batch_timeout`
+  in §21.2) — size near observed concurrency, timeout at a fraction of
+  the latency budget.
+- **Observability:** attach to `[:nx, :serving, :execute, :stop]` (plus
+  `:preprocessing`/`:postprocessing`) once at boot; convert
+  `measurements.duration` from `:native` with
+  `System.convert_time_unit/3`. There is no `[:nx, :serving, :latency]`
+  event — derive it with `Telemetry.Metrics.summary`.
+- **Warmup:** compilation is per-boot and per-shape. Health checks send a
+  synthetic prediction (a zeros tensor) before marking the node ready —
+  a readiness probe doubling as JIT warmup.
+- **Artifacts:** weights versioned beside the release (`priv/models/`),
+  pre-populated in the image; bake the EXLA/XLA runtime archive into the
+  release — nodes must not fetch runtimes or models at boot.
 
 ### Lessons to steal
 
 1. **Model lifecycle is a process**: load-on-boot, health via `:status`,
    hot retrain via messages.
-2. **Params are immutable data**: copy to BinaryBackend once; capture in the
-   JIT closure.
+2. **Params are immutable data**: copy to BinaryBackend once (`Nx.backend_copy/2`
+   recurses via `Nx.Container`); capture in the JIT closure (§21.2).
 3. **Persistence is explicit**: serialize tensors with type+shape so loads
-   are backend-agnostic.
-4. **Degrade gracefully**: missing model file ≠ crashed app; the page renders
-   and reports serving status.
-5. **Batching knobs live next to the serving**, not scattered across callers.
-
-Deployment notes specific to EXLA-based releases:
-
-- Bake dependencies (and the downloaded XLA runtime archive) into the
-  release image; nodes must not fetch runtimes at boot.
-- Pre-populate the model directory (`priv/models/`) in the image or mount
-  it — first-boot downloads are an outage waiting to happen.
-- Container memory must cover weights + activations + BEAM heap; watch RSS
-  under load, not just at idle.
-- Keep backend selection in one place — `config/runtime.exs`, or
-  `Nx.global_default_backend/1` for a notebook. **Not** a GenServer `init/1`:
-  `Nx.default_backend/1` is process-local and would not reach the serving
-  workers (Ch 18 §18.3).
+   are backend-agnostic (Ch 19 §19.7).
+4. **Degrade gracefully**: missing model file ≠ crashed app.
+5. **Backend in one place**: `config/runtime.exs`, or
+   `Nx.global_default_backend/1` for notebooks — never a GenServer `init`
+   (Ch 18 §18.3).
 
 ## 21.4 A Reviewer's Checklist for Inference Services
 

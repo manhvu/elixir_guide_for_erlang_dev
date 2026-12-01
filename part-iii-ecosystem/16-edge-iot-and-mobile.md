@@ -202,48 +202,21 @@ let restarts absorb flaky buses. When a sensor fleet outgrows MCU limits the
 escape hatch is architectural, not linguistic: AtomVM nodes report to a
 Nerves gateway, which reports to your cluster.
 
-## 16.4 Mobile — Three Options, One Question
+## 16.4 Mobile — LiveView Native First, Experiments Second
 
-LiveView Native is the production answer and gets a full section below. Mob
-and Dala are the experimental branch: both embed BEAM inside native iOS/Android
-apps with real native UI (not web views), which means genuine offline
-capability — at the cost of stability.
+The mainstream option: **LiveView Native** takes a `.heex` template plus
+SwiftUI/Jetpack Compose components and renders real native widgets. The
+LiveView still runs on your server; the phone is a thin native client
+speaking the LiveView wire protocol (assigns diffing, `handle_event`,
+streams — all Ch 10, unchanged).
 
-| | Mob | Dala |
-|-|-----|------|
-| Approach | BEAM/OTP inside the app | Rust-powered native layer + BEAM + Edge AI |
-| UI | SwiftUI / Jetpack Compose | SwiftUI / Jetpack Compose |
-| Status | Active experiment, descended from Elixir Desktop | Emerging, Rust-based |
-| Integration | NIFs for platform APIs | Rust NIFs, unified layer |
-
-Read both as research directions, not as dependencies you can rely on. Both
-have moved through 0.x with breaking changes and neither offers the ecosystem
-depth of Phoenix; evaluate per app against the Elixir Forum threads before
-committing. Dala in particular markets "Edge AI" without a documented API
-surface — if that capability is the reason you are considering it, verify it
-exists before designing around it.
-
-Pipelines:
-
-```mermaid
-flowchart LR
-    subgraph MOBPIPE["Mob"]
-        E1["Elixir → OTP/BEAM"] --> M1["Mob"] --> U1["Native UI<br/>iOS / Android"]
-    end
-    subgraph DALAPIPE["Dala"]
-        E2["Elixir/OTP → BEAM"] --> R2["Rust native layer"] --> U2["Native UI<br/>iOS / Android"]
-    end
-```
-
-Your OTP skills apply directly: offline state machines, background sync, and
-fault-tolerant local services inside the app.
-
-### 16.4.1 LiveView Native — Your Existing LiveViews, Natively Rendered
-
-The mainstream option, and the one to reach for first. LiveView Native takes
-a `.heex` template plus SwiftUI/Jetpack Compose component implementations and
-renders it with real native widgets. The LiveView still runs on your server;
-the phone is a thin native client speaking the LiveView wire protocol.
+> **Experimental:** Mob and Dala embed BEAM inside native apps for genuine
+> offline capability (SwiftUI/Compose UI, NIFs for platform APIs). Both are
+> 0.x with breaking changes — evaluate per app on Elixir Forum threads
+> before committing. If offline-first is required and LVN's online-only
+> model disqualifies it, prototype Mob/Dala against your sync/state-machine
+> needs; otherwise default to LVN + server LiveView (see Ch 10 §10.2–§10.5
+> for the mechanics that carry over).
 
 ```elixir
 # mix.exs — server side

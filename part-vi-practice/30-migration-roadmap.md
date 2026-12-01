@@ -266,61 +266,18 @@ Decide the undo before each step, not during the incident:
 Rule of thumb: never migrate data you cannot unmigrate, and ship dark
 (wired but disabled) before cutting traffic.
 
-## Resources
-
-**Books / docs**
-
-- Machine Learning in Elixir — Sean Moriarity (PragProg)
-- hexdocs: [nx](https://hexdocs.pm/nx/) · [axon](https://hexdocs.pm/axon/) ·
-  [bumblebee](https://hexdocs.pm/bumblebee/) · [scholar](https://hexdocs.pm/scholar/) ·
-  [polaris](https://hexdocs.pm/polaris/) · [phoenix](https://hexdocs.pm/phoenix/)
-- Nx backends guide: hexdocs.pm/nx/backends.html
-
-**Community / browsing**
-
-- ElixirForum (phoenix & nx subforums)
-- Hugging Face models tagged Bumblebee:
-  huggingface.co/models?library=bumblebee
-- Livebook examples: github.com/livebook-dev/livebook/tree/main/examples
-
-**In this guide**
+## Resources in This Guide
 
 - Ch 02 §2.6 — the Erlang↔Elixir keyword map, plus checkpoint drills per chapter
 - Ch 07 §7.3 — the gradual-typing sandbox recipe (`typing_demo`)
 - Ch 21 §21.3 — the production serving blueprint (`mnist_phoenix`, assembled)
-- Ch 22–25 (Part V) — deep dives to keep at hand when drills get real:
-  processes & signals, GenServer's call protocol, supervisor strategies and
-  restart budgets, pattern-matching execution rules
+- Ch 22–25 (Part V) — deep dives to keep at hand when drills get real
 
-## The Final Message
+## Closing
 
-> **Erlang gave us a runtime for building reliable concurrent systems.**
->
-> **Elixir is building an ecosystem that takes those ideas into web,
-> real-time, edge, mobile and AI.**
-
-You don't need to leave Erlang behind. You already know the hardest part:
-BEAM + OTP. Elixir gives you more places to apply it.
-
-The strongest career story is not "learn another language." It is:
-
-> **Become an orchestrator** — build things for yourself first; opportunity
-> and career follow.
-
-```mermaid
-flowchart TD
-    OTP["OTP
-what you know"] --> EX["Elixir
-types · tooling · macros · composition"]
-    EX --> WEB["Phoenix / LiveView ↔ Data
-web · Ecto/Ash"]
-    WEB --> AIm["AI/ML
-Nx · EXLA · EMLX · Axon · Bumblebee"]
-    AIm --> EDGE["IoT / Edge / Mobile
-Nerves · AtomVM · Mob/Dala"]
-    EDGE --> EI["Edge Intelligence
-local inference/training"]
-```
+You already know the hardest part: BEAM + OTP. Elixir gives you more places
+to apply it — see [Appendix A](../appendix-a-design-patterns/README.md) for
+the pattern vocabulary that travels with you.
 
 ---
 

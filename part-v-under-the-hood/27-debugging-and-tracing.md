@@ -182,7 +182,7 @@ usually is not installed at all, these are what you actually reach for:
   lengths and memory, sortable.
 - `runtime_info/0` in IEx — mini dashboard, no dependency
 - Phoenix LiveDashboard — the web version, already mounted in generated
-  Phoenix apps (Ch 10.7's telemetry events feed it)
+  Phoenix apps (Ch 10 §10.6's telemetry events feed it)
 
 Prefer these over "connect from a graphical node" when the target is a
 container: they need no second machine and no WX.
@@ -251,49 +251,22 @@ is `Extrace` (the Elixir wrapper, `{:extrace, "~> 0.3"}`), which does export
   application-level breadcrumbs (levels compared via
   `Logger.compare_levels/2`).
 - Framework events ride `:telemetry` — Phoenix/Ecto emit spans at every
-  boundary (§10.7); attach handlers or point LiveDashboard/Telemetry.Metrics
+  boundary (Ch 10 §10.6); attach handlers or point LiveDashboard/Telemetry.Metrics
   at them before writing your own instrumentation.
 
 ## 27.6 When Config Lies: Debugging Compile-Time vs Runtime Configuration
 
-A large class of "the code is right but behaves wrong" bugs is config
-read at the wrong time. Elixir splits configuration in two — and the
-split matches the compilation model of Ch 08:
-
-```mermaid
-flowchart LR
-    CE["config.exs + dev/prod/test.exs<br/>COMPILE time — frozen into the build"] --> APP["application boots"]
-    RE["runtime.exs<br/>RUN time — reads System.get_env"] --> APP
-    APP --> RT["running node"]
-```
-
-Common failure modes and their probes:
+A large class of "the code is right but behaves wrong" bugs is config read
+at the wrong time. The compile-time vs runtime split is canonical in
+Ch 09 §9.4 — read that first. `config.exs` freezes at build time;
+`runtime.exs` reads env at every boot. What follows is only the symptom table:
 
 | Symptom | Likely cause | Probe |
 |---------|--------------|-------|
-| Release ignores env vars | value baked into `config.exs`/`prod.exs` | move to `runtime.exs` |
+| Release ignores env vars | value baked into `config.exs`/`prod.exs` | move to `runtime.exs` (Ch 09 §9.4) |
 | Test passes, prod crashes | `test.exs` overrode the value | `Application.get_all_env(:my_app)` in both |
 | Value is `nil` in runtime.exs | env var not exported / wrong name | `System.get_env("MEDIA_PATH")` in iex on the target |
 | Library sees stale value | it read config at compile time | move the read to `runtime.exs`, then read with `Application.get_env/2` in `init/1` |
-
-The read-side functions tell you what the running node actually sees:
-
-```elixir
-Application.get_env(:my_app, :media)        # value or nil — probe, don't fail
-Application.fetch_env!(:my_app, :media)     # value or raises — contract
-Application.compile_env(:my_app, :media)    # COMPILES the value in — do not
-                                           # use to fix a stale-value bug; it
-                                           # makes the freezing explicit, which
-                                           # is only useful when compile-time
-                                           # really is what you want
-Application.get_all_env(:my_app)            # everything the node believes
-
-Application.put_env(:my_app, :media, "/tmp/x")  # experiment in iex, no restart
-```
-
-For `MIX_ENV` experiments: `MIX_ENV=prod mix phx.server` compiles the
-prod path; confirm which file a value came from by temporarily setting it
-to a sentinel string and letting `fetch_env!` crash with it in hand.
 
 ## 27.7 Profiling and the Heavy Artillery
 

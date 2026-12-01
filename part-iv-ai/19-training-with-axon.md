@@ -346,7 +346,10 @@ Train exactly as in Step 4 with the reshaped data.
 Two rules regenerate the whole shape table: **valid convolution subtracts
 `kernel − 1`** from each spatial dim (28 → 26, 13 → 11), and **pooling
 floors a division by the stride** (26 → 13, 11 → 5). Channel count moves
-only where `conv` declares it. Walk any architecture through those numbers
+only where `conv` declares it. This table keeps the valid-pad default.
+LAB4's CNN uses the `padding: :same` variant (dims preserved through conv),
+so its numbers differ by design — compare the two to internalize what the
+padding knob does. Walk any architecture through those numbers
 before compiling — shape errors surface at trace time, and reading such
 tables fluently turns cryptic messages into ten-second fixes.
 
@@ -428,7 +431,6 @@ general features is an epoch wasted.
 ## 19.5 Watching Training: Metrics History
 
 ```elixir
-alias VegaLite, as: Vl
 {:ok, history_agent} = Agent.start_link(fn -> [] end)
 
 trained_state =
@@ -449,24 +451,10 @@ losses     = Enum.map(history, &Nx.to_number(&1["loss"]))
 accuracies = Enum.map(history, &Nx.to_number(&1["accuracy"]))
 ```
 
-Plot with VegaLite's fold trick (wide → long format):
-
-```elixir
-Vl.new(title: "Training Metrics", width: 600, height: 300)
-|> Vl.data_from_values(
-     epoch: Enum.to_list(1..length(losses)),   # one entry per recorded metric
-     loss: losses,
-     accuracy: accuracies
-   )
-|> Vl.transform(fold: ["loss", "accuracy"], as: ["metric", "value"])
-|> Vl.mark(:line, point: true)
-|> Vl.encode_field(:x, "epoch", type: :quantitative)
-|> Vl.encode_field(:y, "value", type: :quantitative)
-|> Vl.encode_field(:color, "metric", type: :nominal)
-|> Kino.VegaLite.new()
-```
-
-In Livebook, `Axon.Loop.kino_vega_lite_plot/4` pushes each iteration's metric
+Full VegaLite loss-curve bodies and heatmap rendering are canonical in the
+labs — see LAB2 §2 (logistic-regression metrics + confusion matrix with
+`Scholar.Metrics`) and LAB4 §6 (CNN confusion matrix). In Livebook,
+`Axon.Loop.kino_vega_lite_plot/4` pushes each iteration's metric
 to a `Kino.VegaLite` plot in one call — worth using instead of the
 hand-rolled history agent when you only want a curve. Keep the manual version
 when you need the history for something else (checkpoint decisions, exports).
@@ -474,38 +462,10 @@ when you need the history for something else (checkpoint decisions, exports).
 ### Reading a Confusion Matrix
 
 Loss curves say *how much* the model is learning; a confusion matrix says
-*what it confuses*. Collect `{true, predicted}` pairs on the test set and
-plot counts as a heatmap:
-
-```elixir
-labels = Enum.map(0..9, &Integer.to_string/1)
-counts = [
-  [972,   0,   1,   0,   0,   2,   3,   1,   1,   0],
-  [  0,1121,   3,   2,   0,   1,   2,   2,   4,   0],
-  [  1,   2, 986,   6,   2,   1,   3,   6,   3,   0],
-  # … rows = true digit, columns = predicted digit
-]
-
-rows =
-  for {row, i} <- Enum.with_index(counts),
-      {v, j} <- Enum.with_index(row),
-      v > 0 do
-    %{actual: Enum.at(labels, i), predicted: Enum.at(labels, j), count: v}
-  end
-
-Vl.new(width: 400, height: 300)
-|> Vl.data_from_values(rows)
-|> Vl.mark(:rect)
-|> Vl.encode_field(:x, "predicted", type: :nominal)
-|> Vl.encode_field(:y, "actual", type: :nominal)
-|> Vl.encode_field(:color, "count", type: :quantitative)
-|> Vl.config(view: [stroke: nil])
-```
-
-The bright diagonal is correct predictions; off-diagonal mass is the error
-budget. A dark cell at (true 4, predicted 9) points at specific data
-(4s that look like 9s) rather than generic underfitting — which tells you
-whether the fix is more data for that pair, augmentation, or capacity.
+*what it confuses*. The bright diagonal is correct predictions;
+off-diagonal mass is the error budget — e.g. a dark cell at (true 4,
+predicted 9) points at specific data rather than generic underfitting.
+For full collection + heatmap bodies, see LAB2 §2 and LAB4 §6.
 
 ### Overfitting: Signs and Remedies
 

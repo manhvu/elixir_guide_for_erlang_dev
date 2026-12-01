@@ -54,56 +54,11 @@ like `gen_server:handle_call/3`. The differences are surface, not substance.
 
 ### Reductions: Why Every Process Gets Its Turn
 
-Does Elixir change scheduling? No — and it is worth recalling *why* nothing
-needs changing. The BEAM counts **reductions**: a function call costs about
-one, BIFs charge their own rates, and each runnable process receives a fixed
-budget (4000 reductions by default) before the scheduler forcibly switches to
-the next process:
-
-```text
-scheduler loop (per core):
-  pick runnable process → run until budget spent (~4000 reductions)
-  → save state → pick next process → repeat forever
-```
-
-There is no `yield` because none is needed — preemption is invisible to your
-code whether written in `.erl` or `.ex`. Watch the counter move yourself:
-
-```elixir
-iex> {:reductions, r0} = Process.info(self(), :reductions)
-{:reductions, 184112}
-iex> Enum.each(1..1_000_000, &(&1 * 2))
-:ok
-iex> {:reductions, r1} = Process.info(self(), :reductions)
-{:reductions, 5391077}    # cumulative count; preempted in ~4000-reduction slices
-```
-
-The one caveat survives unchanged: NIFs burn no reductions while running, so
-a misbehaving native function stalls a scheduler thread exactly as it would
-under pure Erlang. A long-running NIF can call `enif_consume_timeslice/2` to
-report the slice it has used so the scheduler can reschedule it once it
-returns; work that cannot yield at all belongs on a dirty scheduler, unchanged.
+Unchanged — same 4000-reduction preemption slice as Erlang. Canonical home: Ch22 (Processes Deep Dive).
 
 ### Distribution: Same spawn, Different Node
 
-Distribution transfers untouched — cookies, `Node.connect/1`, `send/2` to
-pids on other nodes. Elixir's remote-spawn spellings:
-
-```elixir
-iex> Node.ping(:"b@worker.local")
-:pong
-iex> Node.list()
-[:b@worker.local]
-
-# Spawn Demo.report/0 ON the remote node (module must exist there):
-iex> :erlang.spawn(:"b@worker.local", Demo, :report, [])
-#PID<11173.84.0>
-```
-
-Prefer the MFA form over `Node.spawn/2` with a closure: an anonymous fn
-references the module that defined it, which may be missing (or stale) on
-the far node. MFAs and their argument terms travel cleanly over the
-distribution protocol — the same rule you would enforce in an Erlang shop.
+Unchanged — cookies, `Node.connect/1`, MFA spawn. Prefer MFAs over closures on remote nodes. Canonical home: Ch22.
 
 ## 1.2 Where the Mindset Does Shift
 
@@ -298,88 +253,19 @@ running on the same trunk you already know.
 
 ## 1.6 Same Terms, Same Ordering — New Names
 
-Per the official docs (Erlang/OTP Reference Manual ↔ Elixir `Kernel`), both
-languages share the exact same set of runtime terms. Elixir's `Kernel` module
-just gives them friendlier module wrappers:
-
-| BEAM term | Erlang view | Elixir module / syntax |
-|-----------|-------------|------------------------|
-| Atom | `hello` | `:hello` (`true`, `false`, `nil` are atoms) |
-| Integer / Float | `1`, `1.0` | `Integer`, `Float` modules |
-| List (linked) | `[1, 2, 3]` | `List`, `Enum`, `Stream` |
-| Tuple | `{1, 2}` | fixed-size, `elem/2`, `put_elem/3`, `Tuple` |
-| Map | `#{k => v}` | `%{k: v}`, `Map` module |
-| Binary / bitstring | `<<1, 2>>` | `"binary"`, `<<bits::size(3)>>`, `:binary` |
-| PID | `<0.90.0>` | `self()`, `Process` module |
-| Port | connected external process | `Port` module |
-| Function object | `fun M:f/1` | `fn x -> x end`, `&Mod.fun/1` |
-| Reference | `make_ref()` | `make_ref()` |
-
-Two data types have no wrapper module at all: **bitstrings** (created with
-`<<>>`; when divisible by 8 bits they're binaries) and **references**
-(`make_ref/0`). You don't need wrappers for types you mostly construct
-literally or compare by identity.
-
-Verify the identity yourself in IEx — this is the fastest way to make the
-"same terms" claim stop being an assertion:
+Same BEAM terms, same ordering, same comparison — Elixir adds `Kernel` wrappers (`:hello`, `%{}`, `Process`). Unchanged — see Ch22 for the full term table and ordering rules.
 
 ```elixir
 iex> is_atom(:hello) && is_atom(true)
 true                          # booleans ARE atoms, same as Erlang
-
-iex> &Kernel.is_atom/1        # many Kernel guards are inlined BIFs…
-&:erlang.is_atom/1            # ← literally the Erlang function
 ```
-
-And because it's the same VM, the **term ordering** is identical — this
-matters the moment you sort mixed collections or use terms as map keys in
-ordered contexts:
-
-```text
-number < atom < reference < function < port < pid < tuple < map < list < bitstring
-```
-
-```elixir
-iex> 1 < :an_atom      # numbers sort before atoms — same rule as Erlang
-true
-
-iex> Enum.sort([:b, 1, "c", {2}])
-[1, :b, {2}, "c"]      # number < atom < tuple < bitstring("c")
-```
-
-If you've ever debugged `lists:sort/1` output wondering why `{2}` landed
-before `"c"` (bitstring!), you already hold this knowledge — Elixir changes
-nothing here.
 
 > **From Erlang you know:** `erlang:term_to_binary`, record/tuple ordering,
-> and comparison semantics all carry over untouched. Elixir's `<`, `==`,
-> etc. perform *structural* comparison on raw terms exactly like Erlang's.
+> and structural `<`/`==` carry over untouched.
 
 ### GC You Never Configure: One Heap Per Process
 
-Memory management tells the same story. Each BEAM process owns its stack
-and heap; collection runs **per process**, generational, pausing only that
-process for microseconds. There is no global stop-the-world event to tune
-away — which is precisely why BEAM latency profiles survive Elixir code
-unchanged:
-
-- Short-lived processes often never GC at all; dying releases the whole
-  heap in one step.
-- A process crunching a giant list grows its heap alone; neighboring
-  processes' latencies stay flat.
-- Big binaries (over 64 bytes) live on a shared, reference-counted heap and
-  cross process boundaries by pointer — sending a large payload is cheap,
-  same as Erlang.
-
-The usual knobs are one atom away whenever you miss them:
-
-```elixir
-iex> :erlang.memory(:processes) |> div(1024)
-51233                     # total process-heap bytes VM-wide, in KiB
-
-iex> :erlang.garbage_collect(self())
-true
-```
+Unchanged — per-process generational heaps, no global stop-the-world; large binaries share a ref-counted heap. Canonical home: Ch22.
 
 ## 1.7 Truthy/Falsy: One Small Semantic Difference
 
@@ -433,38 +319,12 @@ Practical guidance:
 
 ## 1.8 Links and Monitors in Elixir Spelling
 
-Failure-propagation primitives deserve one explicit pass, because the
-semantics are byte-for-byte Erlang's while the surface syntax differs:
+Semantics are byte-for-byte Erlang's; only surface syntax differs. Unchanged — see Ch22 for trap_exit, `:DOWN`, and supervision assembly.
 
 | Primitive | Direction | Signal | Elixir spelling |
 |-----------|-----------|--------|-----------------|
 | Link | bidirectional | an exit kills all linked processes | `spawn_link/1` |
 | Monitor | unidirectional | `{:DOWN, ref, :process, pid, reason}` msg | `Process.monitor/1` |
-
-```elixir
-# LINK: share fate — the join your supervisors are built from
-Process.flag(:trap_exit, true)        # without this, the link kills US too
-spawn_link(fn -> exit(:disk_full) end)
-
-receive do
-  {:EXIT, pid, :disk_full} -> {:cleaned_up_after, pid}
-end
-
-# MONITOR: observe without sharing fate — one message, then silence
-{:ok, worker} = Task.start(fn -> Process.sleep(:infinity) end)
-ref = Process.monitor(worker)
-Process.exit(worker, :kill)
-
-receive do
-  {:DOWN, ^ref, :process, ^worker, :killed} -> :observed_the_crash
-end
-```
-
-Rules you already know carry over intact: links do not propagate
-transitively, monitors stack (one ref each), and
-`Process.demonitor(ref, [:flush])` clears a pending `:DOWN`. Supervision
-trees are assembled from exactly these two primitives — nothing more, in
-either language.
 
 > **From Erlang you know:** because it is one VM, tooling crosses language
 > boundaries freely. `:observer.start()` in an IEx session renders Elixir
@@ -478,17 +338,7 @@ either language.
   invariants and guards sections; see how many are annotated as Erlang BIFs
 - [Compatibility and deprecations](https://hexdocs.pm/elixir/compatibility-and-deprecations.html) —
   which OTP versions pair with which Elixir releases
-- [Term ordering reference](https://hexdocs.pm/elixir/operators.html#term-ordering) —
-  the full comparison rules in one page
-- [ERTS internal docs: processes and reductions](https://www.erlang.org/doc/apps/erts/processes.html)
-  — the scheduler loop behind §1.1's reductions paragraph, from the runtime's
-  own documentation
-- Exercise: in `iex`, verify five entries of the §1.6 table using `is_*`
-  predicates and `&Mod.fun/1` captures until the "same terms" claim feels
-  proven, not promised
-- Exercise: `Process.info(self(), :reductions)` before and after a tight loop,
-  and confirm the per-slice figure matches the 4000 default rather than the
-  2000 that older OTP-era docs quote
+- Ch22 for reductions, term ordering, per-process GC, and links/monitors exercises
 
 ## Checkpoint
 

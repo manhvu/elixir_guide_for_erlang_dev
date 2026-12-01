@@ -79,18 +79,7 @@ defmodule Config do
 end                             # time guards elaborate, @ttl IS 60
 ```
 
-Two power tools ride the same mechanism: `accumulate: true` collects
-repeated attributes into a list, and `persist: true` writes an attribute into
-the `.beam` metadata — the chunk mechanism that also carries Erlang's
-compile-time attributes.
-
-Be precise about who uses which. `accumulate: true` is what lets a module
-declare `@behaviour` once and have every clause-defined function contribute
-to a single list; the canonical Elixir examples are `@before_compile`,
-`@after_compile`, and custom DSL registries — Ch 06 §6.4 builds one.
-`@moduledoc` and `@doc` are a separate mechanism: each clause carries its
-own `@doc`, and both land in the documentation chunk that Chapter 03's ExDoc
-flow consumes. Do not model docs as an accumulating attribute.
+Two power tools ride the same mechanism: `accumulate: true` (collects repeats — Ch06 §6.4 builds one) and `persist: true` (writes into `.beam` metadata). `@moduledoc`/`@doc` are separate — they feed Ch03's ExDoc flow.
 
 ## 2.2 Modules, Imports, Constants
 
@@ -180,24 +169,7 @@ Three upgrades over records to appreciate:
 
 ### Structs Under the Hood: Just a Tagged Map
 
-A struct is literally a map carrying a `__struct__` key — no new VM type,
-which is why records-as-tuples never needed special VM support either:
-
-```elixir
-iex> user = %User{id: 1, name: "Ada"}
-iex> user.__struct__
-User
-iex> is_map(user) && is_struct(user)
-true
-iex> %{name: name} = user        # a plain-map pattern MATCHES a struct…
-"Ada"
-```
-
-That last line is the standing footgun: `%{}` matches *any* struct, so a
-loose map pattern silently accepts foreign types. Match `%User{}` (pins the
-type, not just fields) or guard with `is_struct/2` when the type matters.
-Conversely, `Map` and `Access` functions treat structs as plain maps —
-handy for bulk work, risky when invariants matter (see §5.4).
+A struct is a map with a `__struct__` key — e.g. `%User{id: 1}` matches `%{name: name}` but match `%User{}` or guard `is_struct/2` when type matters. Canonical home: Ch05 §5.4.
 
 ## 2.4 Control Flow & Functions
 
@@ -243,25 +215,9 @@ door for the `error` class. Full mapping:
 | `exit(Reason)` | `:exit` | `exit(reason)` + `catch :exit, r ->` |
 | `erlang:error(R)`, badmatch, ... | `:error` | `raise` + `rescue` arm |
 
-`rescue` is sugar over `catch :error` that unwraps exception structs; the
-plain `catch` clause still speaks raw classes, so interop code translates
-verbatim:
+`rescue` is sugar over `catch :error` that unwraps exception structs:
 
 ```elixir
-try do
-  throw(:thrown_value)
-catch
-  thrown -> {:caught_throw, thrown}      # :throw class: single payload
-end
-#=> {:caught_throw, :thrown_value}
-
-try do
-  exit(:shutdown_requested)
-catch
-  :exit, reason -> {:caught_exit, reason}
-end
-#=> {:caught_exit, :shutdown_requested}
-
 try do
   raise ArgumentError, message: "bad input"
 rescue
@@ -270,10 +226,7 @@ end
 #=> {:caught_error, "bad input"}
 ```
 
-Style rule: `raise`/`rescue` for your own APIs (structured, pattern-
-matchable); reserve `throw` for non-local early returns inside library
-macros (Plug uses it internally); `exit` stays what it always was — a
-process-shutdown signal.
+Style rule: `raise`/`rescue` for your APIs; `throw` for non-local returns; `exit` stays a shutdown signal.
 
 `if` is a macro built on `case`, with an optional `else` block.
 `Kernel.unless/2` was **soft-deprecated in 1.18** — it still compiles with no
@@ -323,23 +276,7 @@ iex> ConfigLoader.load("/tmp/ttl.txt")           # containing "-5\n"
 {:error, :must_be_positive}
 ```
 
-Reading rules worth internalizing:
-
-- `pattern <- expr` runs `expr` and matches the result against `pattern`.
-  A match binds and continues; a mismatch **short-circuits into `else`**
-  carrying the unmatched *value* (not an error).
-- Plain `expr` lines (no `<-`) execute for effect or assert via `=` — a
-  failed assert raises `MatchError`, which is correct for programmer errors.
-- Without an `else` block, a falling-through value is returned as-is —
-  convenient when every step already speaks `{:error, _}`.
-- `else` arms are ordinary `case` clauses: order matters, guard them freely,
-  and a final catch-all arm keeps unexpected failures visible instead of
-  silently re-wrapped.
-
-When to reach for which: **one** fallible call → `case`. Two or more steps
-whose failures share handling → `with`. And resist the urge to route
-control flow through `with` when there is nothing fallible — plain function
-composition still reads best.
+Reading rules: `pattern <- expr` binds on match, short-circuits into `else` with the unmatched value on miss; no `else` returns the fall-through as-is. One fallible call → `case`; two+ sharing handling → `with`.
 
 ### Capture Syntax — Read It Before You Need It
 
@@ -357,29 +294,13 @@ Enum.filter([1, :a, 2, :b], &is_atom/1)  #=> [:a, :b]
 Enum.map([1, 2], &(&1 * 10))             #=> [10, 20]
 ```
 
-This replaces Erlang's `fun X -> X * 10 end` and `fun lists:max/1`-style
-references. When you see `&Mod.fun/arity` in a pipe chain, mentally read
-"pass that function itself along."
+This replaces Erlang's `fun X -> X * 10 end` and `fun lists:max/1` references.
 
-One restriction: `&` captures *functions* only, never macros. `Integer.is_even/1`
-is a `defguard` macro, so `&Integer.is_even/1` compiles but raises
-`function Integer.is_even/1 is undefined or private` the moment it is invoked
-(shadowing the guard with a same-named function) — and calling it unqualified
-needs `require Integer` first. Use an anonymous capture or a named `fn` when
-the predicate is a guard:
-
-```elixir
-Enum.filter(1..6, &(rem(&1, 2) == 0))              #=> [2, 4, 6]
-require Integer
-Enum.filter(1..6, fn n -> Integer.is_even(n) end)  #=> [2, 4, 6]
-```
+Restriction: `&` captures functions only, never macros (`Integer.is_even/1` is a guard — use `&(rem(&1, 2) == 0)` or `fn n -> Integer.is_even(n) end`).
 
 ### Captured Functions with Bound Args
 
-Documentation and discussions often say "a captured function with bound
-args." The idea: *take a function, pre-fill some arguments, and hand back a
-function needing only the rest.* Four related but distinct concepts hide
-behind that phrase — learn to tell them apart:
+Four ideas share that phrase — table for lookup, Ch25 for the full rule set:
 
 | Concept | Example | What's captured/bound? |
 |---------|---------|------------------------|
@@ -388,196 +309,23 @@ behind that phrase — learn to tell them apart:
 | Partial application | `fn x -> add.(10, x) end` | Argument `10` |
 | Capture with placeholder | `&(&1 + 10)` | `10` fixed; `&1` still variable |
 
-**1. Plain capture — the function itself, nothing bound.** `&String.upcase/1`
-references the existing function without calling it:
-
-```elixir
-iex> fun = &String.upcase/1
-iex> fun.("hello")
-"HELLO"
-```
-
-**2. Closure — variables from the enclosing scope are baked in.** Like an
-Erlang `fun`, an Elixir `fn` captures surrounding *bindings*, and since
-nothing rebinds, the capture is a frozen snapshot:
-
-```elixir
-prefix = "Hello"
-
-greet = fn name -> "#{prefix}, #{name}!" end   # prefix is bound in HERE
-greet.("Manh")                                 #=> "Hello, Manh!"
-```
-
-```elixir
-threshold = 10
-over? = fn x -> x > threshold end    # threshold is baked in HERE
-
-threshold = 999                      # rebinds the outer name only
-over?.(50)                           #=> true — still comparing against 10!
-                                     #   (a live binding would give false)
-```
-
-The Erlang equivalents (`Greet = fun(Name) -> ... end` closing over
-`Prefix`, `Over = fun(X) -> X > Threshold end`) behave identically, so this
-is confirmation rather than news — but it explains why "stale closure" bugs
-from mutable languages simply cannot happen here.
-
-**3. Partial application — bind *arguments*, not just variables.** Fix the
-leading argument(s) of a function and keep the tail open:
-
-```elixir
-add = fn a, b -> a + b end
-add_10 = fn b -> add.(10, b) end    # 10 is bound; b remains free
-
-add_10.(5)                          #=> 15
-```
-
-The capture operator makes this one line — bound args written literally,
-`&1` standing for the argument still to come:
-
-```elixir
-add = &Kernel.+/2
-add_10 = &add.(10, &1)              # read: "call add with 10 and my arg"
-
-add_10.(5)                          #=> 15
-```
-
-You will meet this constantly with `Enum` callbacks — the surrounding value
-rides along inside the function value:
-
-```elixir
-factor = 10
-Enum.map([1, 2, 3], fn x -> x * factor end)   #=> [10, 20, 30]
-# equivalently, with the factor bound via the placeholder form:
-Enum.map([1, 2, 3], &(&1 * 10))               #=> [10, 20, 30]
-```
-
-**4. Placeholder capture — partial application's inline sugar.** `&(&1 + 10)`
-is a function whose `10` was fixed at creation; `&1` remains variable. The
-distinction to hold onto: in `&(&1 + n)` the *current value* of `n` is
-captured (a closure over `n`), whereas in `&(&1 + 10)` the literal is simply
-part of the expression — there is nothing to go stale.
-
-> **From Erlang you know:** all four ideas already exist in Erlang — `fun
-> lists:max/1` (capture), `fun(X) -> X > Threshold end` (closure), `fun(B) ->
-> Add(10, B) end` (partial application). Elixir adds only the `&` shorthand
-> with `&1, &2…` placeholders, which turns the partial-application pattern
-> from a hand-written wrapper into a one-liner.
+Headline example: `add_10 = &add.(10, &1); add_10.(5) #=> 15` — bound `10`, dynamic `&1`.
 
 ### Reading `&(...)` — Placeholders, Arity, and Bound Values
 
-The placeholder form confuses everyone on first sight. The trick is to
-separate the two `&` roles hiding in `&(&1 + &2)`:
-
-- the **outer `&`** says: "turn this expression into a function"
-- **`&1`, `&2`, `&3`** are the arguments that function will receive
-
-So `&(&1 + &2)` reads: "make a function whose body is *first arg + second
-arg*" — exactly `fn a, b -> a + b end`:
-
-```elixir
-iex> add = &(&1 + &2)
-iex> add.(10, 20)
-30
-```
-
-Two gotchas to internalize early. First, `&1`/`&2` are *not* variables —
-they are syntactic slots that exist only inside the `&(...)` expression, so
-`add.(&1, &2)` is a compile error. Second, the highest placeholder number
-*is* the arity:
-
-```elixir
-iex> double = &(&1 * 2)        # one placeholder → arity 1
-iex> double.(10)
-20
-iex> triple = &{&1, &2, &3}    # three placeholders → arity 3
-iex> triple.(10, 20, 30)
-{10, 20, 30}
-```
-
-So `&(&1 + &2 + &3)` compiles to `fn a, b, c -> a + b + c end`, and calling
-it with two arguments raises `BadArityError` — same as calling any Erlang fun
-with the wrong count.
-
-Parentheses define the body clearly. `& &1 + &2` happens to parse as
-`&(&1 + &2)` (capture binds tighter than `+`), but `&` grabs a single
-expression, and with mixed operators or nested calls the unparenthesized
-form gets hard to read — and ambiguous to the parser in argument lists. Wrap
-the body: `&(&1 + &2)`. `mix format` enforces this for you.
-
-The comparison worth memorizing — two ways to get the same function:
-
-```elixir
-add = &(&1 + &2)    # build a new anonymous function...
-add = &Kernel.+/2   # ...or capture the EXISTING Kernel.+/2
-
-add.(10, 20)        #=> 30 either way
-```
-
-`&Kernel.+/2` says "give me the function `+` with arity 2" — the `/2` is the
-arity suffix, the same notation as `String.upcase/1` in docs. The placeholder
-form builds the function fresh; the `/arity` form references one that already
-exists.
-
-Where this pays off daily — `Enum` callbacks and sorters:
-
-```elixir
-iex> Enum.map([1, 2, 3, 4], &(&1 * 2))       #=> [2, 4, 6, 8]
-iex> users = [%{name: "Bob", age: 30}, %{name: "Alice", age: 20}]
-iex> Enum.sort_by(users, &(&1.age))            # fn u -> u.age end
-[%{name: "Alice", age: 20}, %{name: "Bob", age: 30}]
-```
-
-And the tie back to the previous section: placeholders are the *dynamic*
-slots; anything else in the body is a **bound value**:
-
-```elixir
-x = 10
-fun = &(&1 + x)    # &1 dynamic, x bound (a closure over the current value)
-
-fun.(5)            #=> 15
-```
-
-So `&(&1 + &2)` has two dynamic arguments, while `&(&1 + x)` has one dynamic
-argument plus one bound value. The mental model: read `&(...)` as "make this
-expression into a function," then translate each `&n` to "the n-th argument."
-`&(&1 * 2)` → `fn x -> x * 2 end`. `& &1.name` → `fn x -> x.name end`. Once
-that translation is automatic, the syntax stops being mysterious — it is
-Elixir's compact lambda notation.
+Outer `&` makes the function; `&1`/`&2` are its args — `&(&1 + &2)` is `fn a, b -> a + b end`. Highest placeholder is the arity. Wrap bodies in parens: `&(&1 + &2)`.
 
 ### Guards (`when`) — Same Idea, Richer Library
 
-Guards work exactly like Erlang's, joined by `and`/`or` (strict boolean) or
-the relaxed `&&`/`||`. `Kernel` auto-imports ~40 guard-safe functions:
-type checks (`is_integer/1`, `is_binary/1`, `is_struct/1`...), size checks
-(`byte_size/1`, `tuple_size/1`, `map_size/1`, `length/1`), arithmetic
-(`div/2`, `rem/2`, `abs/1`, `round/1`...), plus `hd/1`, `tl/1`, `elem/2`,
-`self()`, `node()`:
+Guards work exactly like Erlang's. `Kernel` auto-imports ~40 guard-safe functions (`is_integer/1`, `byte_size/1`, `div/2`, `hd/1`, `self()`…):
 
 ```elixir
 def drive(%User{age: age}) when age >= 16 do
   :allowed
 end
-
-def classify(term) when is_binary(term), do: :text
-def classify(term) when is_integer(term) and term > 0, do: :positive
 ```
 
-You can compose your own guard-safe helpers with `defguard` — reusable guard
-fragments that expand inline (so they stay guard-legal):
-
-```elixir
-defmodule MyGuards do
-  defguard is_adult(age) when is_integer(age) and age >= 18
-end
-
-defmodule Voter do
-  import MyGuards
-
-  def check(age) when is_adult(age), do: {:ok, :vote}
-  def check(_age), do: {:error, :too_young}
-end
-```
+Compose reusable fragments with `defguard` (expands inline, stays guard-legal).
 
 ### Numbers: `/` Is Always Float Division
 
@@ -612,98 +360,26 @@ same symbols; map `=:=`/`=/=` (exact) → `===`/`!==`.
 
 ### Pinning: Everywhere a Pattern Appears
 
-`^var` reappears beyond the §2.7 gotcha — it is legal in *every* pattern
-position where the name is in scope: `case`, `receive`, `fn` heads, `for`
-generators, and nested matches:
-
-```elixir
-expected = {:ok, :ready}
-poll = fn -> {:ok, :ready} end
-
-case poll.() do
-  ^expected -> :unchanged          # match AGAINST the earlier binding
-  other -> {:drifted, other}
-end
-
-listener = fn                      # pins close over the binding captured
-  ^expected -> :exact              # when the fn was created
-  _ -> :drifted
-end
-```
-
-One asymmetry worth naming: pinning makes no sense in `def` heads — module-
-level functions have no enclosing lexical scope to pin against. Erlang's
-`f(X) when X =:= Expected` muscle memory maps to guards over module
-attributes (§2.1), not to `^`.
+`^var` matches against an existing binding in any pattern position (`case`, `receive`, `fn`). No pinning in `def` heads — no enclosing scope. Full rules: Ch25.
 
 ### Sigils — Literals With a Twist
 
-Sigils build common literals concisely (all runnable):
+Lowercase interpolates (`~s`), uppercase is raw (`~S`); `~w`/`~r`/`~D`/`~T`/`~N`/`~U` cover words, regex, dates:
 
 ```elixir
 iex> ~c"hello"            # charlist — what Erlang calls "string"
 ~c"hello"
 iex> ~s"hello #{1 + 1}"   # string with interpolation
 "hello 2"
-iex> ~S"#{no_interp}"     # raw string, no interpolation/escapes
-"\#{no_interp}"
 iex> ~w(a b c)            # word list — splits on whitespace
 ["a", "b", "c"]
 iex> ~r/\d+/              # Regex struct
 ~r/\d+/
-iex> ~U[2026-08-25 12:00:00Z] |> DateTime.to_date()
-~D[2026-08-25]
-```
-
-Mnemonic: lowercase sigils interpolate and process escapes (`~s`, `~c`);
-uppercase versions are raw (`~S`, `~C`). Delimiters are interchangeable:
-`~w(...)` ≡ `~w[...]` ≡ `~w|...|` — pick per readability.
-
-Date/time sigils build calendar structs directly — no parsing, no
-stringly-typed dates:
-
-```elixir
-iex> ~D[2026-08-25]                 # Date struct
-~D[2026-08-25]
-iex> ~T[09:41:00.123]               # Time (microsecond precision)
-~T[09:41:00.123]
-iex> ~N[2026-08-25 09:41:00]        # NaiveDateTime — no timezone attached
-~N[2026-08-25 09:41:00]
-iex> ~U[2026-08-25 09:41:00Z]       # DateTime — UTC enforced at build time
-~U[2026-08-25 09:41:00Z]
-
-iex> ~w(read write)a                # ~w takes a modifier for the element type
-[:read, :write]
-iex> ~w(1 2)s                # s → strings (default); c → charlists; a → atoms
-["1", "2"]
 ```
 
 ### Interpolation vs `io_lib:format`
 
-`#{}` inside strings calls `to_string/1`, which dispatches through the
-String.Chars protocol (§5.2) — atoms, numbers, binaries and structs with an
-implementation pass through; anything else raises:
-
-```elixir
-iex> "n=#{40 + 2}"
-"n=42"
-iex> "#{:ok}"                       # atoms implement String.Chars
-"ok"
-iex> inspect({:ok, 1})              # inspect/1 handles ANY term
-"{:ok, 1}"
-```
-
-For printf-style control, the Erlang machinery remains one atom away —
-format string in, iodata out:
-
-```elixir
-iex> :io_lib.format("~s: ~.2f kg", ["cargo", 12.5]) |> IO.iodata_to_binary()
-"cargo: 12.50 kg"
-```
-
-Rule of thumb: interpolation for gluing known-good values; `inspect/1` when
-debugging arbitrary terms; `:io_lib.format` when you need widths, precision,
-or compatibility with APIs expecting format strings.
+`#{}` interpolates via `String.Chars`; `inspect/1` handles any term; `:io_lib.format` stays for widths/precision.
 
 ## 2.5 The Pipe Operator
 
@@ -823,12 +499,7 @@ Translation table for the parts you will actually type:
 | `Rest/bitstring` | `Rest::bitstring` | `binary` = byte-aligned, `bitstring` = not |
 | `<<X:3, _:5>> = Bin` | `<<x::size(3), _::size(5)>> = bin` | `size()` replaces `N` |
 
-Two Elixir-specific hazards, both covered in depth in Ch 25:
-
-- **Size must be pinned.** `<<x::size(n)>>` in a *pattern* is deprecated as of
-  Elixir 1.20 — write `<<x::size(^n)>>`. In a *construction* a bare `n` is fine.
-- **`binary` means byte-aligned.** `<<1::3>>` has a 3-bit tail, so matching it
-  against `::binary` fails. Pick `::bitstring` when the tail is not a whole byte.
+Two Elixir-specific hazards, covered in depth in Ch25: pin sizes (`<<x::size(^n)>>` in patterns) and `binary` vs `bitstring` alignment.
 
 Slicing has the same shape on both sides: `binary_part(Bin, Pos, Len)` →
 `binary_part/3` unchanged, or `binary_slice(Bin, Pos, Len)`, or pattern-matched
@@ -848,112 +519,29 @@ unchanged: just write them.
 escape hatch always works: `:gen_server.start_link(...)` — full Erlang
 interop is direct, atoms-and-all.
 
-**5. `=` is always a match operator — and Elixir allows rebinding.** This is
-the single most important difference from Erlang, and it is *why* pinning
-exists:
-
-```erlang
-%% Erlang: one variable, one binding. The second assignment is badmatch.
-X = 1,
-X = 2.        %% ** exception error: badmatch
-```
-
-```elixir
-iex> x = 1
-1
-iex> x = 2      # rebinds: no warning, no error
-2
-```
-
-Inside a **pattern**, a bare variable still rebinds rather than comparing. So
-`%{status: expected, code: actual}` will happily bind `expected = :error`
-even if a variable named `expected` was already bound. To compare against an
-existing value you must pin it:
+**5. `=` is always a match operator — and Elixir allows rebinding.** A bare variable in a pattern rebinds; pin (`^expected`) to compare against an existing value:
 
 ```elixir
 iex> expected = :ok
 iex> case result do
-...>   ^expected -> :matched               # ^ pins: match AGAINST the bound value
-...>   _ -> :other                         # without ^, expected would REBIND
+...>   ^expected -> :matched
+...>   _ -> :other
 ...> end
 ```
 
-Erlang developers rarely need this because rebinding is impossible there; Elixir
-code that wants a comparison must say so explicitly. Ch 25 unpacks the full
-rule set, and Ch 30's pitfall table calls this out as the #1 reflex to
-unlearn.
+Full rule set: Ch25 (pin/rebind); #1 reflex to unlearn: Ch30 pitfall table.
 
-**6. Keyword lists vs maps.** Two key-value structures with different rules —
-choose by properties, not habit:
-
-```mermaid
-flowchart TD
-    Q{"what do you need?"} --> O["ordered · duplicate keys allowed<br/>keys are atoms · optional-arg style"] --> KL["KEYWORD LIST<br/>[a: 1, a: 2, b: 3]<br/>Keyword module"]
-    Q --> M["unique keys · arbitrary key terms<br/>fast lookup · pattern-matchable"] --> MAP["MAP<br/>%{a => 1} or %{a: 1}<br/>Map module"]
-```
-
-```elixir
-iex> [a: 1, a: 2, b: 3]           # keyword list: duplicates fine — options rely on this
-[a: 1, a: 2, b: 3]
-iex> %{a: 1} == [{:a, 1}]         # map ≠ keyword list — different types!
-false
-iex> Keyword.get([a: 1, b: 2], :a)
-1
-```
-
-Options arguments (`def f(opts \\ [])`) are keyword lists by ecosystem
-convention; anything needing pattern matching or uniqueness is a map.
+**6. Keyword lists vs maps.** Keyword lists allow duplicates/ordering (`[a: 1, a: 2]`); maps need uniqueness/pattern matching. Options args (`def f(opts \\ [])`) are keyword lists by convention.
 
 **7. `/` returns floats; `div`/`rem` for integers** (§2.4).
 
-**8. Structural comparison everywhere.** `<`, `>`, `min/max` compare raw
-terms using the BEAM term order (Ch 01 §1.6) — so `"b" < :atom` is `false`
-(bitstrings sort after everything) and sorting mixed types follows VM rules,
-not domain rules. For domain-aware ordering, types ship semantic
-comparators — e.g. `Date.compare/2`, `Enum.sort(dates, Date)`.
+**8. Structural comparison everywhere.** `<`/`>` compare raw terms via BEAM term order (see Ch22) — use `Date.compare/2`, `Enum.sort(dates, Date)` for domain ordering.
 
-**9. Charlist or binary? Decide at the API boundary.**
-
-Both represent text; the choice falls out of who consumes it:
-
-```elixir
-iex> "ab" <> "cd"                   # binaries concatenate with <>
-"abcd"
-iex> ~c"ab" ++ ~c"cd"               # charlists concatenate with ++
-'abcd'
-iex> String.codepoints("héllo")     # the String module = UTF-8 binaries
-["h", "é", "l", "l", "o"]
-```
-
-Default to binaries — the whole Elixir ecosystem (Phoenix, Ecto, `String`)
-speaks UTF-8 binaries. Reach for charlists only where OTP demands them:
-some `:code`, `:file`, and port-facing APIs predate binaries, and older
-Erlang libraries may hand you one back. Use `~c"..."` literals or
-`to_charlist/1` at the boundary and convert immediately; inside your own
-modules, one representation — binaries — wins.
+**9. Charlist or binary? Decide at the API boundary.** Default to binaries (`<>`, `String`); use `~c"..."`/`to_charlist/1` only where OTP demands charlists, then convert.
 
 ### Kernel Is the Default Environment
 
-Everything above lives in the `Kernel` module — Elixir's default environment.
-Its functions and macros are **auto-imported**: you never write
-`Kernel.if/2`. Two consequences worth knowing:
-
-```elixir
-# Don't like a built-in? Exclude it per module:
-import Kernel, except: [if: 2]
-
-# Special forms (defmodule, def, fn, quote, case, =, ::, <<>>, alias,
-# import, require...) live in Kernel.SpecialForms: always imported,
-# can NEVER be excluded or overridden — they *are* the language.
-```
-
-The rest of the standard library builds outward in groups (per the Kernel
-docs): **built-in type modules** (`Atom`, `Map`, `List`, `Process`...),
-**derived data types** (`Date`, `Keyword`, `Range`, `MapSet`, `Regex`...),
-**system modules** (`IO`, `File`, `Path`, `System`), **protocols**
-(`Enumerable`, `Inspect`, `String.Chars`...) and **process abstractions**
-(`Agent`, `Task`, `GenServer`, `Supervisor`, `Registry`). Chapter 5 covers
-that last group.
+Everything above lives in `Kernel` (auto-imported). Exclude via `import Kernel, except: [if: 2]`; `Kernel.SpecialForms` can never be excluded. Type/system/protocol/process modules build outward — process group covered in Ch22-24.
 
 ## 2.8 A Complete Translation, End to End
 

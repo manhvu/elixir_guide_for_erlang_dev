@@ -474,27 +474,7 @@ Properties worth internalizing:
 Rule of thumb: assigns for scalar and summary state; streams for
 collections the user scrolls.
 
-## 10.6 Why This Wins for Real-Time Workloads
-
-| Property | Why It Matters |
-|----------|----------------|
-| Stateful | Connection state lives with the process |
-| Concurrent | Connections naturally isolated |
-| Fault tolerant | Supervisors restart failed components |
-| Distributed | BEAM nodes coordinate across cluster |
-| Real-time | WebSockets/Channels/PubSub first-class |
-| Observable | Telemetry + process introspection |
-| Composable | Plug/PubSub/behaviours assemble cleanly |
-
-Natural fits: chat & messaging, collaborative docs/whiteboards, multiplayer,
-live dashboards (trading/sports), location tracking, notifications, IoT
-control planes.
-
-> Phoenix isn't just a web framework that added WebSockets. It is a web
-> architecture built on a runtime whose fundamental abstraction is already
-> concurrent, stateful, isolated processes.
-
-## 10.7 Telemetry: Watching the Machine Think
+## 10.6 Telemetry: Watching the Machine Think
 
 Phoenix emits `:telemetry` events at every interesting boundary — the same
 instrumentation convention you know from OTP libraries that wrap `logger`:
@@ -564,6 +544,14 @@ sign-up, log-in, log-out, password reset, and confirmation-email flows
 against `Accounts`, plus a `live_session` block in the router that enforces
 authentication in `on_mount` — which is the LiveView-native way to guard a
 LiveView, and where Ch 27's `live_session` explanation becomes load-bearing.
+
+## 10.7 Companion Rendering: LiveView Native
+
+Same LiveView, native widgets: LiveView Native (`~LVN` sigil) compiles the
+template to SwiftUI/Jetpack Compose components instead of HTML. Assigns
+diffing, `handle_event/3`, and streams work unchanged — the phone is a thin
+native client on the LiveView wire protocol (online-only). Full example and
+offline-first alternatives (Mob/Dala): Ch 16 §16.4.
 
 ## Explore More
 

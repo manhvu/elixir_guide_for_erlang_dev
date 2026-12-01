@@ -15,22 +15,14 @@ Mix.install([
   {:req, "~> 0.7"}
 ])
 
-# EXLA, always (see the compatibility note below)
+# EXLA, always — backend rule is canonical in Ch 18 §18.3+§18.6:
+# Bumblebee / Nx.Serving → EXLA; plain Nx/defn on Apple Silicon may use EMLX.
 Nx.global_default_backend(EXLA.Backend)
 ```
 
-> **Compatibility, verified 2026-08 against nx 0.13.1 / emlx 0.4.1 /
-> bumblebee 0.7.1 — re-check before trusting it.** `emlx 0.4.x` was
-> incompatible with Bumblebee on Nx 0.13: running a serving raised
-> `** (ArgumentError) ... batch_keys`, because Bumblebee passes a
-> `batch_keys` option EMLX did not support. **Diagnosis:** an error naming
-> `batch_keys`, under EMLX only. **Fallback:** `EXLA.Backend`, which works
-> on macOS CPU by default. Plain Nx/`defn` on Apple Silicon → EMLX is fine;
-> this restriction is about Bumblebee's serving path only.
-
-Use `global_default_backend/1` here, not `Nx.default_backend/1`: Bumblebee
-loads and runs models in processes it starts itself, and a process-local
-setting would not reach them (Ch 18 §18.3 spells out the four scopes).
+Use `global_default_backend/1` here, not `Nx.default_backend/1` — see
+Ch 18 §18.3 for the four scopes, §18.6 for the `batch_keys`/EMLX
+incompatibility, and §18.8 for the benchmark harness.
 
 What happens under the hood for every recipe below:
 
@@ -224,7 +216,8 @@ Consume chunks in `handle_info` and push deltas to the browser.
 Chunks carry cumulative text, so the client renders the latest chunk as-is —
 no assembly logic. Pipe deltas through PubSub: serving → broadcast →
 LiveView → browser, while the serving process keeps admitting other
-requests the whole time.
+requests the whole time. Serving mechanics (`streaming/1`, `batched_run/2`,
+`batch_size`/`batch_timeout`, telemetry) are canonical in Ch 21 §21.2.
 
 ## 20.5 Vision: Image Classification & Embeddings
 

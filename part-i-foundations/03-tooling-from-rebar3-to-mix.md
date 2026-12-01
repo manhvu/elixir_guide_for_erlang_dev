@@ -148,27 +148,17 @@ The mapping to rebar3 concepts is direct: `project/0` ≈ build config,
 
 ### Environments Play the Role of Profiles
 
-rebar3 selects dependency sets and options through profiles (`default`,
-`test`, `prod`); Mix reaches the same place with environments plus the
-`only:` / `runtime:` dependency options:
+rebar3 profiles → Mix environments plus `only:` / `runtime:` dependency
+options. The full mechanics — per-env `_build`, `MIX_ENV` selection,
+per-env config loading — are canonical in Ch 09 §9.2:
 
-| rebar3 | Mix | Notes |
-|--------|-----|-------|
+| rebar3 | Mix (see Ch 09 §9.2) | Notes |
+|--------|----------------------|-------|
 | `rebar3 as prod release` | `MIX_ENV=prod mix release` | env-scoped `_build` subdir |
 | profile-gated dep | `only: [:dev, :test]` | never compiled into prod |
 | — (no analogue needed) | `runtime: false` | compiled, but not started |
 
-```elixir
-defp deps do
-  [
-    {:jason, "~> 1.4"},
-    {:credo, "~> 1.7", only: [:dev, :test]},
-    {:ex_doc, "~> 0.34", only: :dev, runtime: false}
-  ]
-end
-```
-
-`mix.lock` plays `rebar.lock`: commit it, review its diffs.
+See Ch 09 §9.2 for the `deps` examples and `MIX_ENV` mechanics.
 
 ### Daily loop
 
@@ -276,53 +266,19 @@ for `Process.send_after/3` and GenServer timeouts.
 
 ### Aliases and Custom Tasks Replace rebar3 Plugins
 
-rebar3 plugins mostly existed to glue command sequences together. Mix covers
-both halves natively. Half one, **aliases** — named pipelines of tasks in
-`mix.exs`; entries run in order, failing fast:
+rebar3 plugins mostly glued command sequences together. Mix covers both
+halves natively — **aliases** (named task pipelines in `mix.exs`) and
+**custom tasks** (modules under `lib/mix/tasks/` descending from
+`Mix.Task`). Both are canonical in Ch 09 §9.3:
 
-```elixir
-def project do
-  [
-    # ...,
-    aliases: aliases()
-  ]
-end
+| rebar3 | Mix (see Ch 09 §9.3) |
+|--------|----------------------|
+| provider hooks | `aliases: [setup: ["deps.get", "compile"]]` |
+| plugins | `Mix.Tasks.Hello.Greet` in `lib/mix/tasks/hello.greet.ex` |
 
-defp aliases do
-  [
-    setup: ["deps.get", "compile"],
-    check: ["format --check-formatted", "test", "credo"]
-  ]
-end
-```
-
-Now `mix check` runs the whole gate — the provider-chain feel of rebar3
-hooks, minus the configuration ceremony. It does require the `credo` dep from
-step 1 above; without it the `credo` task is simply not defined. Half two,
-**custom tasks**: drop a
-module under `lib/mix/tasks/` whose name descends from `Mix.Tasks`:
-
-```elixir
-# lib/mix/tasks/hello.greet.ex — file name mirrors the task name
-defmodule Mix.Tasks.Hello.Greet do
-  use Mix.Task
-
-  @shortdoc "Greets whoever you pass"
-
-  @impl Mix.Task
-  def run(args) do
-    Mix.shell().info("hello, #{Enum.join(args, " ")}")
-  end
-end
-```
-
-```bash
-mix hello.greet ada grace   #=> hello, ada grace
-mix help hello.greet        # @shortdoc shows up in the listing
-```
-
-That is the entire plugin mechanism — no plugin registration in `.app.src`,
-no provider wiring.
+For example, `mix check` runs a `["format --check-formatted", "test", "credo"]`
+gate, and `mix hello.greet ada` runs the `Hello.Greet` task — see Ch 09 §9.3
+for the full listings. That is the entire plugin mechanism.
 
 ## 3.3 Tests: ExUnit vs EUnit/Common Test
 
@@ -391,19 +347,9 @@ Two more that close loops Chapter 01 opened:
 
 ## 3.4 Releases
 
-`mix release` produces a self-contained, OTP-native release — same
-`bin/app` interface you know from `rebar3 release`:
-
-```bash
-MIX_ENV=prod mix release
-_build/prod/rel/hello/bin/hello start     # foreground
-_build/prod/rel/hello/bin/hello daemon    # background
-```
-
-Supports runtime config (`config/runtime.exs`), overlays, and hot upgrades via
-the standard relup tooling when needed. The full walkthrough — release
-anatomy, daemon operation, remote shells, and step-by-step hot upgrades —
-is Chapter 09.
+Releases are canonical in Ch 09. In one line: `mix release` produces a
+self-contained OTP release (see Ch 09 §9.5–§9.6 for the assembled tree,
+`bin/app` commands, `config/runtime.exs`, and hot upgrades).
 
 ## 3.5 Calling Erlang from Elixir (and vice versa)
 

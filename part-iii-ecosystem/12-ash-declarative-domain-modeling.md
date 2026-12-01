@@ -447,17 +447,10 @@ That property is what hand-written controller checks never gave you.
 
 ## 12.6 The Ash Ecosystem
 
-| Package | Gives you |
-|---------|-----------|
-| `ash_phoenix` | forms & query building wired into Phoenix LiveView |
-| `ash_authentication` | registration/sessions/OAuth/magic-links as resources |
-| `ash_postgres` | the production-grade data layer + migration generators |
-| `ash_json_api` / `ash_graphql` | full JSON:API / GraphQL endpoints from declarations |
-
-With `ash_authentication`, adding password sign-in is roughly: add the
-extension, run its installer generator, and call the generated
-`sign_in_with_password` action from your LiveView. Compare that to assembling
-Comeonin + Plug session plumbing by hand.
+`ash_phoenix` (LiveView forms), `ash_authentication` (sign-in/OAuth as
+resources), `ash_postgres` (production layer + migrations),
+`ash_json_api` / `ash_graphql` (endpoints from declarations). Full guide:
+hexdocs `ash`.
 
 ## 12.7 Choosing: Ash vs Ecto + Contexts
 
@@ -543,15 +536,9 @@ That pair of commands is the whole cost of leaving ETS. Tests this cheap
 encourage declaring validation behavior *first*, then letting policies and
 actions accumulate around proven examples.
 
-Two features worth knowing exist before you need them:
-
-- **`identities`** — an Ash-level declaration that uniqueness is *identity*,
-  which upgrades a duplicate from an `Invalid` error to a distinct error class
-  callers can branch on. Better than matching error strings from a
-  constraint.
-- **`AshPhoenix.Form`** — a form struct with a changeset underneath, so a
-  LiveView form for a nested resource is one `to_form/2` call rather than
-  hand-written assign plumbing.
+Two features worth knowing exist before you need them: **`identities`**
+(uniqueness as identity, with its own error class) and **`AshPhoenix.Form`**
+(LiveView forms over nested resources).
 
 ## Explore More
 

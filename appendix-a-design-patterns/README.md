@@ -1,16 +1,16 @@
-# Part VIII — Design Patterns
+# Appendix A — Design Patterns on the BEAM
 
 > **You already know OTP. Design patterns are the vocabulary for the parts
 > you build on top of it.**
 
-This part collects the 23 Gang-of-Four design patterns as they appear in the
-BEAM world. Each chapter is adapted from the
+This appendix collects the 23 Gang-of-Four design patterns as they appear in the
+BEAM world. Each pattern is adapted from the
 [`design_patterns`](https://github.com/manhvu/design_patterns) study
-resource and ships with a runnable Elixir example (a single `main.exs`) that
-you can execute with `elixir main.exs`.
+resource — runnable Elixir examples (`elixir main.exs`) live there under
+`examples/elixir/<pattern>/`, not in this repo.
 
-The patterns are the same ones you meet in any object-oriented catalog, but
-the *idiomatic* implementation changes on the BEAM: a Singleton becomes a
+The patterns are the same ones you meet in any object-oriented catalog, but the
+*idiomatic* implementation changes on the BEAM: a Singleton becomes a
 named GenServer or a supervised process, an Observer becomes a PubSub
 broadcast, a Strategy becomes a behaviour or a function passed as data. The
 *intent* and the *trade-offs* do not change — only the mechanism.
@@ -243,99 +243,20 @@ restart policy, and the recovery story before writing the callback.
 
 ---
 
-## Creational (5)
+## Where to go from here
 
-| Ch | Pattern | One-line |
-|----|---------|----------|
-| [31](31-abstract-factory.md) | Abstract Factory | matching family from one doorway |
-| [32](32-builder.md) | Builder | steps plus final check |
-| [33](33-factory-method.md) | Factory Method | one flow, creators pick the product |
-| [34](34-prototype.md) | Prototype | clone then tweak |
-| [35](35-singleton.md) | Singleton | one shared owner |
+The table above is the whole appendix. When you meet a pattern in the wild,
+climb the ladder (§The Elixir implementation ladder) only as far as the
+problem demands, check *Idioms that replace patterns* for the smaller answer,
+and re-read *Concurrency, failure, and state* before putting state behind a
+process.
 
-## Structural (7)
-
-| Ch | Pattern | One-line |
-|----|---------|----------|
-| [36](36-adapter.md) | Adapter | fit an old interface to a new contract |
-| [37](37-bridge.md) | Bridge | vary abstraction and implementation separately |
-| [38](38-composite.md) | Composite | trees of wholes and parts |
-| [39](39-decorator.md) | Decorator | add duties at runtime |
-| [40](40-facade.md) | Facade | one simple call for a subsystem |
-| [41](41-flyweight.md) | Flyweight | share small repeatable state |
-| [42](42-proxy.md) | Proxy | guard, cache, or defer access |
-
-## Behavioral (11)
-
-| Ch | Pattern | One-line |
-|----|---------|----------|
-| [43](43-chain-of-responsibility.md) | Chain of Responsibility | pass the request along |
-| [44](44-command.md) | Command | requests as objects with undo |
-| [45](45-interpreter.md) | Interpreter | evaluate a tiny language |
-| [46](46-iterator.md) | Iterator | walk without exposing storage |
-| [47](47-mediator.md) | Mediator | peers talk through a hub |
-| [48](48-memento.md) | Memento | snapshot and restore |
-| [49](49-observer.md) | Observer | broadcast to followers |
-| [50](50-state.md) | State | behavior follows status |
-| [51](51-strategy.md) | Strategy | swappable single step |
-| [52](52-template-method.md) | Template Method | fixed skeleton, varying step |
-| [53](53-visitor.md) | Visitor | new ops over a structure |
-
-## Suggested study order
-
-1. Strategy, Observer, Factory Method — core vocabulary.
-2. Decorator, Adapter, Facade, Command, State.
-3. Builder, Abstract Factory, Composite, Iterator, Template Method.
-4. Singleton, Bridge, Proxy, Chain of Responsibility, Mediator.
-5. Prototype, Flyweight, Memento, Interpreter, Visitor.
-
-## Running the examples
+Full runnable examples for each pattern live in the companion repo:
 
 ```sh
-cd examples/elixir/<pattern> && elixir main.exs
+git clone https://github.com/manhvu/design_patterns
+cd design_patterns/examples/elixir/<pattern> && elixir main.exs
 ```
 
-Each chapter embeds its example; the standalone files live in the
-`design_patterns` repository under `examples/elixir/<pattern>/main.exs`.
-
-## BEAM adaptation notes
-
-- **Singleton** → a named, supervised process (GenServer/Agent), not a
-  static field. Naming via module atom or `{:via, Registry, …}`; restart
-  policy defines "single"; state is restartable-ephemeral unless persisted.
-- **Observer** → `Phoenix.PubSub` or a `Registry` + `handle_info`. Delivery
-  is async message fan-out; design for best-effort, dropped/reordered
-  messages, and per-observer failure isolation.
-- **Strategy / Template Method** → behaviours, or plain functions passed as
-  data. Prefer a function when the variation is one call; promote to a
-  behaviour when supervision or config selection is needed.
-- **Command** → structs implementing a behaviour with `execute/1` and
-  `undo/1`. Requests become data: queueable, replayable, undoable,
-  idempotent.
-- **State** → a `gen_statem` (Ch 23) or an explicit state machine module;
-  transitions and timeouts are data, not method overrides.
-- **Iterator** → `Stream` / `Enum` (Ch 04) over the `Enumerable` protocol;
-  lazy vs eager, composable pipelines.
-- **Mediator** → a GenServer hub or a Phoenix Channel. Centralizes peer
-  coordination; beware the god process and serialization bottleneck.
-- **Memento** → a snapshot struct stored by the originator or a process;
-  immutable snapshot, restore is struct replacement.
-- **Proxy** → a module wrapping calls, or a `Plug`/middleware; guard,
-  cache, or defer at the call site.
-- **Facade** → a context module (e.g. an Ash domain or Phoenix context).
-- **Adapter** → behaviour + wrapper module translating at the boundary.
-- **Bridge** → behaviour split: abstraction module + implementation
-  behaviour, varied independently.
-- **Composite** → recursive structs matched by clause; no `Component`
-  interface needed.
-- **Decorator** → wrapper function or module; functions compose with `|>`.
-- **Flyweight** → shared immutable data, ETS, or `:persistent_term`.
-- **Chain of Responsibility** → pipeline of functions or middleware stack.
-- **Interpreter** → pattern matching on AST; often replaced by macros.
-- **Visitor** → protocol + traversal function; new ops without editing the
-  structure.
-- **Prototype** → struct update (`%{proto | field: v}`); clone is a view.
-- **Builder** → struct pipeline with `with`/`|>` and a final validation.
-- **Abstract Factory** → family of modules behind one behaviour + selector.
-- **Singleton (again)** → named supervised process; see *Concurrency,
-  failure, and state* for the restart/recovery story.
+Suggested study order: Strategy, Observer, Factory Method first; then
+Decorator, Adapter, Facade, Command, State; the rest on demand.

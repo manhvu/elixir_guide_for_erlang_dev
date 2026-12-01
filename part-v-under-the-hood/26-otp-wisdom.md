@@ -190,93 +190,9 @@ The wisdom: pattern matching moves correctness checking from review-time
 hope ("does everyone handle this branch?") to runtime fact ("this clause
 does not match — crash now"), which is exactly what §26.2 wants.
 
-### Why It Fits the Way You Already Think
-
-The article behind this chapter called pattern matching *friendly with your
-brain* — and that is a mechanical claim, not a mood. Four reasons:
-
-- **Recognition beats navigation.** You do not verify "this is my friend"
-  by measuring their nose; you recognize a whole shape at once. A clause
-  works the same way: `%{status: :checkout, paid?: true}` states a
-  recognizable situation. The conditional-chain equivalent forces you to
-  navigate into the data one probe at a time, mentally tracking *where in
-  the structure am I* — bookkeeping the pattern style simply deletes.
-- **Case analysis is your default decision procedure.** Ask anyone how
-  refunds work and they answer in cases: *"if it shipped but wasn't
-  delivered …; if it never shipped …. Nobody answers in nested booleans.
-  Piecewise function heads are that spoken answer, one clause per case,
-  each clause naming its own parts (`paid?`, `carrier`) precisely where
-  those names carry meaning.
-- **One scenario per unit of attention.** Understanding a clause means
-  holding one situation in working memory. The imperative alternative asks
-  you to simulate machine state — flags set three lines ago, a variable
-  rebound since — spending cognition on bookkeeping instead of domain
-  meaning.
-
-```elixir
-# navigation: descend probe by probe, tracking where you are
-if message["type"] == "payment" and message["status"] == "declined" do
-  if message["retry_count"] < 3 do
-    :retry              # the *situation* is now buried three levels deep
-  end
-end
-
-# recognition + extraction in one act — each clause names the case AND
-# binds the parts that matter to it:
-handle = fn
-  %{type: "payment", status: "declined", retry_count: n} when n < 3 ->
-    {:retry, n}
-
-  %{type: "payment", status: "declined"} ->
-    :give_up
-
-  _message ->
-    :not_a_payment
-end
-
-handle.(%{type: "payment", status: "declined", retry_count: 2})
-#=> {:retry, 2}
-handle.(%{type: "payment", status: "declined", retry_count: 7})
-#=> :give_up
-handle.(%{type: "ping"})
-#=> :not_a_payment
-```
-
-Extraction composes through nesting the same way — one match, names bound
-where they belong:
-
-```elixir
-payload = %{
-  order: %{
-    items: ["book", "pen"],
-    customer: %{email: "ada@x.io"},
-    total: 42
-  }
-}
-
-%{order: %{items: [first_item | _rest], customer: %{email: email}, total: total}} =
-  payload
-
-first_item
-#=> "book"
-
-email
-#=> "ada@x.io"
-
-total
-#=> 42
-```
-
-- **The clause list is both program and document.** "What situations
-  exist?" is answered by scanning the heads top-down — the exact scan the
-  runtime performs (Ch 25). When the structure of the code and the
-  structure of your mental table of cases coincide, complexity stops
-  compounding: a new scenario is a new clause beside its peers, not another
-  level inside a nest nobody dares re-indent.
-
-This is the quiet reason BEAM codebases stay readable late into their life:
-the language's branching primitive is the shape humans already use to think
-about situations.
+Clauses stay readable because each names one recognizable situation and
+binds only its parts — no navigation bookkeeping, no flag simulation.
+See Ch 25 for the execution rules; the clause list doubles as the spec.
 
 ## 26.4 Reactor — Wisdom Packaged Into a Workflow
 
@@ -294,9 +210,8 @@ standing when shipping fails.
 
 > **Read Ch 14 first?** Then Reactor's API is already familiar to you, and
 > the rest of this section is the *why* — why the compensation semantics are
-> what they are. Skip to "Persist the log" below; do not re-read the API.
-> If you have not read Ch 14, the walkthrough here stands on its own and
-> needs no library at all. The resolution is the **saga**: run steps
+> what they are. If you have not read Ch 14, the walkthrough here stands on
+> its own and needs no library at all. The resolution is the **saga**: run steps
 forward, remember completed work as data, undo it newest-first on failure.
 Here is the entire idea, using nothing but Ch 25's matching:
 
@@ -322,99 +237,14 @@ defmodule MiniSaga do
 end
 ```
 
-That third tuple element is the part hand-rolled sagas always get wrong: an
-undo typically needs what the forward step *produced* (the charge id, the
-reservation token), not the context that entered it. Logging `{name, undo}`
-alone forces every undo to re-derive its input — or, worse, to close over
-the wrong value.
+The key: each undo receives what its forward step *produced* (charge id,
+reservation token), not the entering context — logged as `{name, undo, value}`.
 
-```elixir
-steps = [
-  # the undo fn receives what the forward step returned
-  {:reserve, &Reservations.reserve/1, &Reservations.release/1},
-  {:charge, &Payments.charge/1, &Payments.refund/1},
-  {:ship, &Shipping.dispatch/1, fn _result -> :nothing_to_undo end}
-]
-
-MiniSaga.run(steps, %{order_id: 42})
-#=> {:ok, %{order_id: 42, reservation: ..., payment: ..., tracking: ...}, _log}
-
-# if :ship fails, :charge is undone BEFORE :reserve - reverse completion order
-#=> {:error, :carrier_down}
-```
-
-Twenty lines, and already the essential saga semantics: forward execution,
-an explicit undo log as ordinary data, LIFO compensation. Two upgrades take
-it toward what a real workflow engine provides:
-
-**Isolate each step.** A step that crashes instead of returning `{:error,
-_}` would kill our saga process — exactly backwards for §26.1. Run steps on
-a supervisor's tasks, unlinked, and let failures arrive as values:
-
-```elixir
-task = Task.Supervisor.async_nolink(OrderFlow.Tasks, fn -> run_step(step, ctx) end)
-
-case Task.yield(task, 5_000) || Task.shutdown(task) do
-  {:ok, {:ok, value, ctx2}} -> advance(step, value, ctx2)
-  {:ok, {:error, reason}} -> {:error, reason}
-  {:exit, reason} -> {:error, {:crashed, reason}}   # step died - we did not
-  nil -> {:error, :timeout}
-end
-```
-
-(Verified shape: a raising step arrives as `{:exit, {exception, stacktrace}}`
-while the saga process lives on to compensate. This is Ch 05 §5.5.2's failure
-matrix — `async_nolink` + `yield || shutdown` — applied to workflow steps.)
-
-**Parallelize what is independent.** Because concurrency is just more
-processes — spawning costs microseconds and message passing needs no locks
-— the saga's dependency graph falls out naturally: steps with no data
-dependency run at the same time, and joining is collecting results:
-
-```elixir
-results =
-  ready_steps
-  |> Task.async_stream(&run_step(&1, ctx),
-    # NOT System.schedulers_online(). These steps are IO-bound — charging a
-    # card, calling a carrier API. Core count bounds CPU work; provider rate
-    # limits bound everything else. Too low and you under-use connections;
-    # too high and you get 429s. See Ch 28 §28.4.
-    max_concurrency: 16
-  )
-  |> Enum.map(fn {:ok, result} -> result end)
-```
-
-`System.schedulers_online()` is the right default for CPU-bound Nx work
-(Part IV) and the wrong one here. Choose per step: the resource you are
-calling, not the machine you are on.
-
-This is why Reactor advertises concurrent steps as a *default* rather than
-a feature-list item (Ch 14): on this runtime, not running independent steps
-together would be the special case.
-
-**Persist the log.** An in-memory undo log dies with the node mid-saga.
-Durability — steps and compensations surviving deploys and crashes — is the
-line where sagas become Oban jobs or Reactor reactors rather than twenty
-lines of recursion (Ch 13–14).
-
-That is the "reactor" lesson of this chapter: frameworks like Reactor are
-not new runtime magic. They are **§26.1–§26.3 compiled into a reusable
-shape** — steps isolated on supervised tasks, failures normalized into
-data by pattern matching, compensation applied by policy. Ch 14 taught you
-*when* to reach for them; now you know *why they can be that small inside*
-— and when your case is simple enough that `MiniSaga` plus honesty about
-durability is the better tool.
-
-```mermaid
-flowchart TD
-    STEP["step crashes mid-flow"] -->|"isolation:<br/>async_nolink"| TASK["task exits,<br/>saga unaffected"]
-    TASK -->|"fail fast normalized<br/>to a value"| MATCH["pattern match on<br/>exit reason"]
-    MATCH -->|"compensation"| UNDO["undo log applied<br/>newest first"]
-    MATCH -->|"unrecoverable"| SAGA["saga itself exits"]
-    SAGA -->|"supervision"| TREE["supervisor restarts<br/>the whole flow clean"]
-    UNDO --> OUT["caller sees one<br/>consistent outcome"]
-    TREE --> OUT
-```
+Isolation, concurrency, and durability upgrades are canonical elsewhere:
+isolated steps via `Task.Supervisor.async_nolink` + `yield/shutdown` and
+parallel steps via `Task.async_stream` — see Ch 05 §5.5.2, do not duplicate
+here; durable logs via Oban/Reactor — see Ch 13–14. Reactor is §26.1–§26.3
+compiled into a reusable shape.
 
 ## 26.5 The Wisdom in One Table
 

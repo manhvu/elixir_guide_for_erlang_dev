@@ -1,10 +1,12 @@
 # Chapter 13 — Data, Jobs & Pipelines
 
 Persistence and declarative modeling got their own chapters (Ch 11 Ecto,
-Ch 12 Ash). This chapter covers the rest of the Data domain: background work,
-backpressured dataflow, and dataframes. Every piece here is a composable
-library — the "pluggable" style from Ch 06 — each one an OTP application you
-start in your supervision tree.
+Ch 12 Ash). This chapter covers durable background work and backpressured
+dataflow: Oban, Broadway/GenStage, and in-VM parallelism with Flow.
+Tabular/numerical work (Explorer, Scholar, Nx) lives in Part IV and LAB 2 —
+see §13.4 for the pointer.
+Every piece here is a composable library — the "pluggable" style from Ch 06 —
+each one an OTP application you start in your supervision tree.
 
 ## 13.1 Oban — Background Jobs as Supervised Processes
 
@@ -274,105 +276,27 @@ You have written this pattern before by hand: hashing a key to pick one
 gen_server from a pool of registered workers. Broadway just made it a one-line
 option with the batching machinery already wired around it.
 
-## 13.3 Explorer — DataFrames on the BEAM
+## 13.3 Tabular Data: Explorer and Scholar (Pointer)
 
-Polars-backed DataFrames for Elixir. Fully runnable in Livebook with
-`Mix.install([{:explorer, "~> 0.12"}])`:
+DataFrame and classical-ML work belongs with the numerical stack, not the
+job queue. The canonical coverage lives in Part IV and the labs:
 
-```elixir
-iex> require Explorer.DataFrame, as: DF
-iex> alias Explorer.Series, as: S
+- **Explorer** (Polars-backed DataFrames): when data is tabular at millions
+  of rows or group/join/sort-heavy, prefer columnar vectorized frames over
+  `Enum` list pipelines (which stay element-wise in BEAM memory). Under
+  ~100k rows or irregular shapes, `Enum` wins — conversion overhead exceeds
+  the vectorization gain. Full treatment + runnable code: LAB 2 (Iris) and
+  Ch 17–18 (`Nx` backends the frames run on).
+- **Scholar** (scikit-learn niche — clustering, linear models, metrics, all
+  as `defn` on Nx backends): narrower than scikit-learn (no trees/forests);
+  pin your version and check the module list before writing the call. Full
+  treatment: LAB 2 §2–§3, Ch 19 §19.5 (when *not* to use Axon).
 
-iex> df = DF.new(name: ["ada", "grace", "alan"], age: [36, 45, 41])
+Rule of thumb: Oban/Broadway move work through time and across nodes;
+Explorer/Scholar/Nx transform data in place. Keep them in separate mental
+buckets — and separate chapters.
 
-# filter + project — Series ops run vectorized in Rust, not row-by-row in Elixir
-iex> df |> DF.filter(age > 40) |> DF.pull(:name)
-#Explorer.Series<
-  Polars[2]
-  string ["grace", "alan"]
->
-
-iex> df |> DF.summarise(mean_age: S.mean(age))
-```
-
-The query macros import the `Explorer.Series` operations, so inside
-`DF.filter`/`DF.summarise` both `mean(age)` and `S.mean(age)` resolve `age`
-to the column. Outside a query you hold a real series and call
-`S.mean(df["age"])` directly. Use `col/1` for a column name that is not a
-valid identifier:
-
-```elixir
-df
-|> DF.group_by(:city)
-|> DF.summarise(mean_age: mean(col("age")))
-```
-
-Mental model: `DataFrame`/`Series` operations describe transformations;
-Polars executes them columnar and lazy where possible. You get pandas-class
-ergonomics with Rust-class throughput without leaving the notebook.
-
-### Explorer vs Enum: Choosing and Combining
-
-The same aggregation in two worlds:
-
-```elixir
-# Enum: element-wise over BEAM lists, a pass per transformation:
-mean = rows |> Enum.map(& &1.age) |> Enum.sum() |> Kernel./(length(rows))
-
-# Explorer: columnar, vectorized, fused by Polars — one pass, grouped:
-df
-|> DF.group_by(:city)
-|> DF.summarise(mean_age: S.mean(age), n: S.count(age))
-```
-
-Decision guidance:
-
-- **Under ~100k rows, irregular shapes, one-off scripts** → Enum; conversion
-  overhead exceeds the vectorization gain.
-- **Tabular data at millions of rows, group/join/sort-heavy** → Explorer;
-  lists that size thrash memory long before Polars blinks.
-- **Mixed pipelines are normal**: Explorer aggregates, `DF.to_rows/2`
-  hands off to ordinary Elixir for domain logic.
-
-Both stay inside the VM — no NIF-bound copies out to Python, no
-serialization boundary crossed mid-analysis.
-
-Pairs well with Livebook exploration (Ch 15) and Nx feature pipelines
-(Part IV).
-
-## 13.4 Scholar — Traditional ML on Tensors
-
-Explorer covers dataframes; **Scholar** covers the scikit-learn niche —
-clustering, trees, preprocessing, metrics — implemented as `defn` functions,
-so everything runs on the same backends as Nx (Ch 17–18):
-
-```elixir
-Mix.install([{:scholar, "~> 0.4"}, {:nx, "~> 0.13"}])
-
-# Three synthetic clusters:
-key = Nx.Random.key(42)
-{c1, key} = Nx.Random.normal(key, 0.0, 1.0, shape: {50, 2})
-{c2, key} = Nx.Random.normal(key, 5.0, 1.0, shape: {50, 2})
-{c3, _key} = Nx.Random.normal(key, 10.0, 1.0, shape: {50, 2})
-x = Nx.concatenate([c1, c2, c3], axis: 0)
-
-model = Scholar.Cluster.KMeans.fit(x, num_clusters: 3, key: Nx.Random.key(1))
-labels = Scholar.Cluster.KMeans.predict(model, x)
-```
-
-| Module family | Gives you |
-|---------------|-----------|
-| `Scholar.Cluster` | K-means, DBSCAN |
-| `Scholar.Linear` | linear/logistic regression |
-| `Scholar.Metrics.Classification` | accuracy, precision/recall/F1, ROC-AUC |
-| `Scholar.Preprocessing` | scalers, PCA, encoding |
-
-Pin your Scholar version and check the module list before writing the call —
-coverage is narrower than scikit-learn's (there is no decision-tree or
-random-forest module) and the mix is more spread out than the table suggests.
-Treat this table as "what families exist", not "what functions exist".
-
-### The One You Will Ask About: Flow
+## 13.4 Flow — In-VM Parallelism Without a Broker
 
 The most common question from Erlang developers choosing among these is
 "what about in-VM parallelism without a broker?" That is
@@ -401,44 +325,18 @@ end)
 Flow has no persistence at all. It is the right tool for a nightly batch that
 can be re-run and the wrong tool for anything a user is waiting on.
 
-The mental slot it fills: when a task is "classic ML" — tabular features,
-a few thousand rows, a metric to report — you no longer reach for Python.
-Same tensors, same backends, same supervision tree; results come back as
-ordinary `Nx.Tensor`s that pipe into Explorer summaries or Ecto persistence
-without crossing any serialization boundary.
+## 13.5 Composing Oban, Broadway, and Flow
 
-## 13.5 The Composable Stack
+One application typically assembles these side by side: Oban for work that
+must survive restarts, Broadway/GenStage for continuous ingestion under load,
+Flow for parallel in-VM batches that can be re-run. Oban workers can enqueue
+Broadway input; Broadway sinks can insert Oban jobs for the durable tail.
+Each layer stays simple because the layer below absorbs its failure modes
+(full decision table: Ch 14 §14.4).
 
-One application typically assembles these pieces side by side:
-
-```mermaid
-flowchart TD
-    APP["Your Application"] --> PLUG["Plug<br/>HTTP middleware"]
-    APP --> DATA["Ecto / Ash<br/>data access"]
-    APP --> JOBS["Oban<br/>background jobs"]
-    APP --> FLOW["Broadway / GenStage<br/>ingestion pipelines"]
-    APP --> MORE["domain-specific:<br/>Absinthe (GraphQL)<br/>Membrane (media)<br/>Reactor, Jido (Ch 14)"]
-```
-
-You compose libraries; you don't inherit from a framework base class.
-
-**Ecosystem map at a glance:**
-
-| Domain | Libraries |
-|--------|-----------|
-| Web | Phoenix, LiveView, Channels, Hologram |
-| Data | Ecto (Ch 11), Ash (Ch 12), Broadway, Explorer |
-| Background jobs | Oban, Quantum |
-| Orchestration & agents | Reactor, Jido (Ch 14) |
-| IoT / Edge | Nerves, AtomVM (Ch 16) |
-| Mobile | Mob, Dala (emerging) |
-| AI / Numerical | Nx, Axon, Scholar (Part IV) |
-| Interactive dev | Livebook (Ch 15) |
-| Media | Membrane |
-
-> **From Erlang you know:** each library above is an OTP application with a
-> supervision tree. Start them in your child list, observe them in Observer,
-> debug them like any process.
+> **From Erlang you know:** each library above is an OTP application.
+> Start them in your child list, observe them in Observer, debug them like
+> any process.
 
 ## Explore More
 
@@ -448,11 +346,10 @@ You compose libraries; you don't inherit from a framework base class.
   demand model explanation; it's the best tutorial on credit-based flow
 - [Broadway guides](https://hexdocs.pm/broadway/) — batching strategies,
   graceful shutdown, rate limiting, and Off-Broadway producers
-- [Explorer cheatsheet](https://hexdocs.pm/explorer/) — DataFrame ops
-  side-by-side with dplyr/pandas equivalents
+- [Explorer cheatsheet](https://hexdocs.pm/explorer/) — see LAB 2 for the runnable intro
 - Exercise idea: build a mini pipeline — Oban enqueues synthetic events,
   a GenStage producer streams them into a Broadway batcher, and the sink
-  writes into Explorer for a Livebook chart
+  writes into Postgres (LAB 2 adds the Explorer/Livebook chart on top)
 
 ## Checkpoint
 
@@ -461,7 +358,7 @@ You compose libraries; you don't inherit from a framework base class.
 3. When would you pick Explorer over plain Enum pipelines?
 4. How do you keep all events for one user in order under Broadway's
    concurrency?
-5. What does Scholar run on, and what comes back from a fit/predict call?
+5. When is Flow the right tool, and what durability does it give you?
 
 <details><summary>Answers</summary>
 
@@ -473,9 +370,9 @@ You compose libraries; you don't inherit from a framework base class.
    performance — Enum works element-wise on lists in BEAM memory.
 4. Set a `partition_by` on the processors — all messages sharing that key
    hash onto the same processor and run serially in arrival order.
-5. It runs as `defn` functions on the same Nx backends (BinaryBackend/
-   EXLA/EMLX); `fit/3` returns a model struct and `predict/2` returns
-   ordinary tensors — no boundary crossing to Python.
+5. When a batch fits in memory and can be re-run — data-parallel work
+   across cores with no broker. None: a crash loses it. Anything a user
+   waits on or that must survive restarts belongs in Oban/Broadway.
 </details>
 
 **Next:** [Chapter 14 — High-Level Process Frameworks](14-high-level-process-frameworks.md)
