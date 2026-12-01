@@ -119,6 +119,40 @@ collection — all-new examples, none reused from earlier chapters.
 | [LAB 5](part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) | Character-Level LSTM: A Tiny Text Generator | `LAB5_char_lstm.livemd` | Ch 19, 20 |
 | [LAB 6](part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) | Bumblebee Semantic Search: The Support Desk | `LAB6_bumblebee_semantic_search.livemd` | Ch 20, 28 |
 
+### Part VIII — Design Patterns
+
+The 23 Gang-of-Four patterns, each with a runnable Elixir example. Adapted
+from the [`design_patterns`](https://github.com/manhvu/design_patterns)
+study resource. See the
+[Part VIII README](part-viii-design-patterns/README.md) for the index,
+study order, and BEAM adaptation notes.
+
+| Ch | Title | One-line |
+|----|-------|----------|
+| [31](part-viii-design-patterns/31-abstract-factory.md) | Abstract Factory | matching family from one doorway |
+| [32](part-viii-design-patterns/32-builder.md) | Builder | steps plus final check |
+| [33](part-viii-design-patterns/33-factory-method.md) | Factory Method | one flow, creators pick the product |
+| [34](part-viii-design-patterns/34-prototype.md) | Prototype | clone then tweak |
+| [35](part-viii-design-patterns/35-singleton.md) | Singleton | one shared owner |
+| [36](part-viii-design-patterns/36-adapter.md) | Adapter | fit an old interface to a new contract |
+| [37](part-viii-design-patterns/37-bridge.md) | Bridge | vary abstraction and implementation separately |
+| [38](part-viii-design-patterns/38-composite.md) | Composite | trees of wholes and parts |
+| [39](part-viii-design-patterns/39-decorator.md) | Decorator | add duties at runtime |
+| [40](part-viii-design-patterns/40-facade.md) | Facade | one simple call for a subsystem |
+| [41](part-viii-design-patterns/41-flyweight.md) | Flyweight | share small repeatable state |
+| [42](part-viii-design-patterns/42-proxy.md) | Proxy | guard, cache, or defer access |
+| [43](part-viii-design-patterns/43-chain-of-responsibility.md) | Chain of Responsibility | pass the request along |
+| [44](part-viii-design-patterns/44-command.md) | Command | requests as objects with undo |
+| [45](part-viii-design-patterns/45-interpreter.md) | Interpreter | evaluate a tiny language |
+| [46](part-viii-design-patterns/46-iterator.md) | Iterator | walk without exposing storage |
+| [47](part-viii-design-patterns/47-mediator.md) | Mediator | peers talk through a hub |
+| [48](part-viii-design-patterns/48-memento.md) | Memento | snapshot and restore |
+| [49](part-viii-design-patterns/49-observer.md) | Observer | broadcast to followers |
+| [50](part-viii-design-patterns/50-state.md) | State | behavior follows status |
+| [51](part-viii-design-patterns/51-strategy.md) | Strategy | swappable single step |
+| [52](part-viii-design-patterns/52-template-method.md) | Template Method | fixed skeleton, varying step |
+| [53](part-viii-design-patterns/53-visitor.md) | Visitor | new ops over a structure |
+
 ---
 
 ## How to Read This Book
