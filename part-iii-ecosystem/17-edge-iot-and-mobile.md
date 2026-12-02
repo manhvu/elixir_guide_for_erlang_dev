@@ -1,9 +1,9 @@
-# Chapter 16 — Edge, IoT & Mobile
+# Chapter 17 — Edge, IoT & Mobile
 
 OTP is not limited to servers. Three stacks push BEAM toward hardware — each
 keeps the same process/supervision model at different scales.
 
-## 16.1 Mental Model First
+## 17.1 Mental Model First
 
 > - **Nerves** = BEAM on Linux (full OS)
 > - **AtomVM** = BEAM on microcontrollers (no OS)
@@ -37,7 +37,7 @@ flowchart TD
     LVN --> MOBILE2["iOS / Android<br/>native UI, online"]
 ```
 
-## 16.2 Nerves — Embedded Linux Firmware
+## 17.2 Nerves — Embedded Linux Firmware
 
 Nerves cross-compiles your Elixir app + BEAM + a minimal Linux (Buildroot)
 into a firmware image. Boots straight into your supervision tree in ~3
@@ -163,7 +163,7 @@ reporting — so you do not write it. The parts you do own:
 
 If you skip NervesHub you are writing all three yourself. Do not skip it.
 
-## 16.3 AtomVM — Microcontrollers, No OS
+## 17.3 AtomVM — Microcontrollers, No OS
 
 AtomVM is a compact BEAM implementation (~200KB flash, ~100KB RAM) running
 directly on ESP32, STM32, RP2040:
@@ -197,25 +197,25 @@ AtomVM is a reimplementation, not a port — plan around the deltas:
 Hardware access follows the Erlang tradition of thin native edges: C/Rust
 native modules compiled into the VM image, reached from ordinary Elixir
 calls. The architectural pattern from servers holds here too — keep native
-code dumb and narrow, model the device as a supervised process (§16.5), and
+code dumb and narrow, model the device as a supervised process (§17.5), and
 let restarts absorb flaky buses. When a sensor fleet outgrows MCU limits the
 escape hatch is architectural, not linguistic: AtomVM nodes report to a
 Nerves gateway, which reports to your cluster.
 
-## 16.4 Mobile — LiveView Native First, Experiments Second
+## 17.4 Mobile — LiveView Native First, Experiments Second
 
 The mainstream option: **LiveView Native** takes a `.heex` template plus
 SwiftUI/Jetpack Compose components and renders real native widgets. The
 LiveView still runs on your server; the phone is a thin native client
 speaking the LiveView wire protocol (assigns diffing, `handle_event`,
-streams — all Ch 10, unchanged).
+streams — all Ch 11, unchanged).
 
 > **Experimental:** Mob and Dala embed BEAM inside native apps for genuine
 > offline capability (SwiftUI/Compose UI, NIFs for platform APIs). Both are
 > 0.x with breaking changes — evaluate per app on Elixir Forum threads
 > before committing. If offline-first is required and LVN's online-only
 > model disqualifies it, prototype Mob/Dala against your sync/state-machine
-> needs; otherwise default to LVN + server LiveView (see Ch 10 §10.2–§10.5
+> needs; otherwise default to LVN + server LiveView (see Ch 11 §11.2–§11.5
 > for the mechanics that carry over).
 
 ```elixir
@@ -250,7 +250,7 @@ end
 
 The `~LVN` sigil marks the template for the LVN compiler; `<VStack>`,
 `<Text>`, `<Button>` are SwiftUI/Compose components you implement on the
-client side. Everything Ch 10 taught — `assign/3`, `handle_event/3`, streams,
+client side. Everything Ch 11 taught — `assign/3`, `handle_event/3`, streams,
 the diffing protocol — is unchanged.
 
 What you get: real native accessibility, native lists and pickers (via
@@ -258,7 +258,7 @@ components), and one server codebase serving web and both platforms. What
 you give up: it is not offline. If the server is unreachable, the LiveView
 has nothing to render — that requirement points at Mob instead.
 
-## 16.5 The Same OTP Model Represents a Device
+## 17.5 The Same OTP Model Represents a Device
 
 The pattern that transfers: **a peripheral is a process.**
 
@@ -305,7 +305,7 @@ positive integer bound, so `:rand.uniform(-5..5)` would crash. On real
 hardware the state represents a sensor, actuator, connection, or device
 controller — all supervised, fault-tolerant, distributable.
 
-## 16.6 Supervision Tree for a Device
+## 17.6 Supervision Tree for a Device
 
 ```mermaid
 flowchart TD
@@ -342,7 +342,7 @@ mix upload nerves.local      # push over SSH: build, stream, swap slot;
 ```
 
 True OTA swaps only the transport, not the mechanism — and you should not be
-writing that transport. NervesHub (§16.2) gives you update announcement,
+writing that transport. NervesHub (§17.2) gives you update announcement,
 download, signature verification, staged rollout, and progress reporting as
 a supervised process you drop into your tree. The device polls a firmware
 server (or receives an MQTT announcement), downloads the `.fw`, and fwup
@@ -396,7 +396,7 @@ went to a console you cannot scroll back. Add it before you need it.
   Erlang/Elixir API subset supported
 - [vintage_net docs](https://hexdocs.pm/vintage_net/) — network configuration
   you'll configure on every real device
-- Exercise idea: take Ch 09's release workflow knowledge to hardware —
+- Exercise idea: take Ch 10's release workflow knowledge to hardware —
   `mix firmware` is `mix release` with a Buildroot rootfs; diff the two trees
 
-**Next:** [Chapter 17 — Nx Fundamentals](../part-iv-ai/17-nx-fundamentals.md)
+**Next:** [Chapter 18 — Nx Fundamentals](../part-iv-ai/18-nx-fundamentals.md)

@@ -1,4 +1,4 @@
-# Chapter 22 — Processes Deep Dive: The Raw Material
+# Chapter 23 — Processes Deep Dive: The Raw Material
 
 Everything you will ever build on the BEAM — Phoenix channels, Ecto pool
 workers, Nx serving batches, Oban jobs — is arrangements of one primitive:
@@ -13,7 +13,7 @@ unpack here.
 > `receive`) and tooling. Every construct in this chapter has a direct
 > `:erlang` equivalent.
 
-## 22.1 Spawn, Send, Receive — the Whole Vocabulary
+## 23.1 Spawn, Send, Receive — the Whole Vocabulary
 
 A process owns a heap, a stack, a mailbox, and a run queue entry. It runs one
 function to completion and then waits on its mailbox. Three verbs cover most
@@ -74,7 +74,7 @@ copied into the child's mailbox, `:pong` was copied back into yours.
 Isolation is not a convention — it is enforced by the copy semantics of
 every message.
 
-## 22.2 Mailbox Mechanics and Selective Receive
+## 23.2 Mailbox Mechanics and Selective Receive
 
 A mailbox is an unbounded FIFO queue plus a *scan pointer*. That pointer
 explains both the power and the classic cost of selective receive. When no
@@ -117,7 +117,7 @@ end
 
 - **One mailbox, one concern.** A process mixing traffic kinds (requests +
   broadcasts + system messages) either prioritizes poorly or scans heavily.
-  OTP behaviours own their mailbox discipline (Ch 23); dedicated processes
+  OTP behaviours own their mailbox discipline (Ch 24); dedicated processes
   per concern beat multiplexing into one busy mailbox.
 
 > **From Erlang you know:** `after 0` turns `receive` into a mailbox poll —
@@ -135,14 +135,14 @@ send(self(), :a_note)
 flush()   # iex helper — drains and prints each message
 ```
 
-## 22.3 Termination and Exit Reasons
+## 23.3 Termination and Exit Reasons
 
 A process terminates when its **initial function** returns, raises, calls
 `exit/1`, or receives a lethal exit signal. "Initial" is the operative word:
 any spawned process — `spawn/1` fun or `spawn/3` MFA — dies when that first
 entry point returns. Later returns from functions it called are ordinary
 returns. The *reason* attached to the termination is load-bearing: it decides
-how links behave (22.4) and how supervisors react (Ch 24).
+how links behave (23.4) and how supervisors react (Ch 25).
 
 | Exit reason | Meaning | Typical source |
 |-------------|---------|----------------|
@@ -173,10 +173,10 @@ flowchart TD
     R --> D["terminated<br/>reason attached"]
     A --> D
     KL --> D
-    D -.->|"exit signal fan-out<br/>to all linked processes"| L["link propagation<br/>rules in §22.4"]
+    D -.->|"exit signal fan-out<br/>to all linked processes"| L["link propagation<br/>rules in §23.4"]
 ```
 
-## 22.4 Links and Exit Signals
+## 23.4 Links and Exit Signals
 
 A **link** is a bidirectional propagation channel between two processes.
 When one endpoint terminates, every linked process receives an *exit signal*
@@ -253,7 +253,7 @@ end
   with `Process.demonitor(ref, [:flush])` to also purge a pending DOWN.
 
 This asymmetry is why clients monitor servers (`GenServer.call` does exactly
-this — Ch 23) while servers link to their children's supervisor (Ch 24).
+this — Ch 24) while servers link to their children's supervisor (Ch 25).
 
 ### One OTP 24+ Detail: Aliases
 
@@ -279,9 +279,9 @@ see `{self(), alias}` where older tutorials showed `{self(), ref}`.
 
 Nothing in this chapter depends on it. But "monitor + ref is the whole
 protocol" is no longer literally true, and a reader who goes to the OTP
-source deserves the explanation. Ch 23 §23.3 shows the caller's side.
+source deserves the explanation. Ch 24 §24.3 shows the caller's side.
 
-## 22.5 Naming Processes
+## 23.5 Naming Processes
 
 Pids are ephemeral — restart the process and every cached pid is stale.
 Registration maps an atom (or tuple) to a live process:
@@ -296,7 +296,7 @@ Process.whereis(:the_counter)           #=> pid or nil
 |-------|-----------|-------|
 | local node | `Process.register/2` | one name = one pid, atoms only |
 | cluster-wide | `:global.register_name/2` | slower, consensus-based |
-| many names, dynamic | `Registry` | Elixir's scalable directory (Ch 10) |
+| many names, dynamic | `Registry` | Elixir's scalable directory (Ch 11) |
 
 `GenServer.start_link(name: :the_counter)` does the registration for you,
 and `GenServer.whereis/1` wraps the lookup — including `:via` tuples for
@@ -304,9 +304,9 @@ Registry-backed names.
 
 > **From Erlang you know:** same rules as `register/2` — registration is
 > *not* ownership; a name can be re-registered by whoever gets there next,
-> which is exactly why named processes + supervision matter (Ch 24).
+> which is exactly why named processes + supervision matter (Ch 25).
 
-## 22.6 Schedulers, Reductions and GC — Why This All Works
+## 23.6 Schedulers, Reductions and GC — Why This All Works
 
 You know this from Erlang; here it is once, in the vocabulary this book uses
 later:
@@ -324,11 +324,11 @@ later:
 The consequence for architecture: **processes are cheap enough to model
 concurrency units directly** — one per connection, per request, per session.
 Elixir's ecosystem leans on that constantly (Phoenix spawns one per
-connection, LiveView one per view — Ch 10).
+connection, LiveView one per view — Ch 11).
 
-## 22.7 Lab: A Hand-Rolled Stateful Server
+## 23.7 Lab: A Hand-Rolled Stateful Server
 
-Before GenServer formalizes this in Ch 23, write the raw loop once. This is
+Before GenServer formalizes this in Ch 24, write the raw loop once. This is
 the entire pattern — recursion carrying state inside a receive:
 
 ```elixir
@@ -392,7 +392,7 @@ pid = RawCounter.start_link(0)
 Every awkwardness you feel in this lab — hand-rolled reply tuples, no
 timeout on the receive, no handling of unexpected messages, no clean
 shutdown — is precisely the list of features `GenServer` adds. That mapping
-is Chapter 23.
+is Chapter 24.
 
 ## Explore More
 
@@ -437,6 +437,6 @@ is Chapter 23.
    through links and appears in crash reports.
 </details>
 
-**Next:** [Chapter 23 — GenServer Under the Microscope](23-genserver-deep-dive.md)
+**Next:** [Chapter 24 — GenServer Under the Microscope](24-genserver-deep-dive.md)
 
 

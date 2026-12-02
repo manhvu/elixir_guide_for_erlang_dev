@@ -1,4 +1,4 @@
-# Chapter 17 — Nx Fundamentals
+# Chapter 18 — Nx Fundamentals
 
 Nx (Numerical Elixir) brings the computational model of NumPy/JAX/PyTorch to
 the BEAM while keeping functional semantics. It is the foundation for
@@ -7,7 +7,7 @@ everything in Part IV.
 > **What if Elixir could describe numerical computation while specialized
 > backends decide how to execute it?**
 
-## 17.1 The Four Abstractions
+## 18.1 The Four Abstractions
 
 | Abstraction | Purpose | Implementations / instances |
 |-------------|---------|----------------------------|
@@ -58,9 +58,9 @@ Consequences worth internalizing:
   their bytes — budget process memory accordingly.
 - **Zero-copy bridges.** `Nx.to_binary/1` and `Nx.from_binary/2` move between
   BEAM terms and typed tensors without transcoding; this is how Scidata and
-  Ch 21's persistence layer feed Nx.
+  Ch 22's persistence layer feed Nx.
 
-## 17.2 Setup
+## 18.2 Setup
 
 ```elixir
 Mix.install([
@@ -71,11 +71,11 @@ Mix.install([
 Nx.global_default_backend(EXLA.Backend)
 ```
 
-Backend selection, scopes, and the EXLA/EMLX rule are canonical in Ch 18
-§18.3+§18.6 — see there for per-process vs global, Apple Silicon notes,
-and the Benchee harness (§18.8).
+Backend selection, scopes, and the EXLA/EMLX rule are canonical in Ch 19
+§19.3+§19.6 — see there for per-process vs global, Apple Silicon notes,
+and the Benchee harness (§19.8).
 
-## 17.3 Tensor Basics
+## 18.3 Tensor Basics
 
 ```elixir
 iex> Nx.tensor([1, 2, 3])
@@ -190,7 +190,7 @@ Nx.concatenate([t1, t2], axis: 0)
 Nx.stack([t1, t2])         # adds new axis
 ```
 
-## 17.4 `defn` — Compilable Numerical Functions
+## 18.4 `defn` — Compilable Numerical Functions
 
 `defn` restricts Elixir to a tensor-safe subset that can be JIT-compiled,
 differentiated, and inspected:
@@ -247,7 +247,7 @@ numerics fast:
 
 - **Kernel fusion**: element-wise chains lower into a single pass;
   intermediates between `linear` and `relu` never touch memory.
-- **Mechanical autodiff**: gradients derive from the graph itself (§17.5).
+- **Mechanical autodiff**: gradients derive from the graph itself (§18.5).
 - **Portability**: one expression lowers to XLA, MLX, or the interpreter.
 
 The price: inside `defn` there is no `Enum`, no pattern matching on tensor
@@ -275,7 +275,7 @@ equivalent but returns a shape *tuple*, which reads as if the tensor were
 being replaced by its shape. It isn't — but the code misleads every reader
 including its author.
 
-## 17.5 Automatic Differentiation
+## 18.5 Automatic Differentiation
 
 Reverse-mode autodiff over parameter containers (tuples/maps/lists):
 
@@ -313,7 +313,7 @@ Nx.Defn.grad(&MathDemo.f/1).(x)
 ```
 
 Loss-plus-gradient in one graph traversal — the primitive every custom
-training loop builds on (compare Ch 19's `CustomTrainer.train_step/5`):
+training loop builds on (compare Ch 20's `CustomTrainer.train_step/5`):
 
 ```elixir
 loss_and_grad = Nx.Defn.value_and_grad(&MathDemo.f/1)
@@ -354,21 +354,21 @@ You rarely need `vmap`/`jacobian` because Nx ops are naturally batched — an
 `mlp/2` already runs across a batch dimension, and `Axon` handles gradients
 for you.
 
-## 17.6 Performance Tips
+## 18.6 Performance Tips
 
 | Tip | Why |
 |-----|-----|
 | Use `defn` | JIT to XLA/MLX — 10–100x vs pure Elixir |
-| Pick the right backend | BinaryBackend to debug; EXLA/EMLX for speed (canonical rule: Ch 18 §18.3+§18.6) |
+| Pick the right backend | BinaryBackend to debug; EXLA/EMLX for speed (canonical rule: Ch 19 §19.3+§19.6) |
 | Batch operations | GPU utilization; avoid scalar loops |
 | Keep data on device | Don't `Nx.to_flat_list` in hot paths |
 | Use bf16 | Half memory, faster on modern GPUs / Apple Silicon |
 
 Per-shape JIT cache keys, `batch_keys` vs raw shapes, and the Benchee
-harness are canonical in Ch 18 §18.3+§18.8 — measure there, not here.
+harness are canonical in Ch 19 §19.3+§19.8 — measure there, not here.
 If a benchmark varies shapes, you are timing the compiler.
 
-## 17.7 Serialization and Named Axes
+## 18.7 Serialization and Named Axes
 
 Persistence reduces to binaries plus metadata. `Nx.serialize/1` is the
 reference implementation — simple, not fast; fine for configs and tests:
@@ -380,7 +380,7 @@ restored   = Nx.deserialize(serialized)   #=> identical tensor
 
 Hot paths prefer the raw triple — `Nx.to_binary/1`, `Nx.type/1`,
 `Nx.shape/1` — which round-trips through files and network with zero
-framing overhead. Ch 21's `ML.Persistence` builds on exactly that.
+framing overhead. Ch 22's `ML.Persistence` builds on exactly that.
 
 Inside `defn`, named axes replace positional bookkeeping, so "is axis 1 the
 head or the sequence?" stops being a bug class:
@@ -428,4 +428,4 @@ scripts where positions are obvious.
    are returned in the identical structure.
 </details>
 
-**Next:** [Chapter 18 — Backends: EXLA, EMLX & Hardware](18-backends-exla-emlx.md)
+**Next:** [Chapter 19 — Backends: EXLA, EMLX & Hardware](19-backends-exla-emlx.md)

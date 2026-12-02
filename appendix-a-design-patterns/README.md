@@ -196,7 +196,7 @@ GoF assumes a single address space with mutable objects. On the BEAM:
 - **Let it crash, but define the crash boundary.** A Singleton GenServer
   crashing takes down its callers only if they are linked; use
   `Task.Supervisor.async_nolink` + `yield/shutdown` when a failure must be a
-  value, not an exit. See Ch 05 §5.5.2.
+  value, not an exit. See Ch 06 §6.2.
 - **Partial failure.** Distributed or multi-process patterns (Observer,
   Mediator, Chain) can have some participants fail. Design delivery as
   best-effort with timeouts and retries rather than assuming all-or-nothing;

@@ -1,4 +1,4 @@
-# Chapter 19 — Training Models with Axon
+# Chapter 20 — Training Models with Axon
 
 Axon builds neural networks as composable `Nx.Defn` functions. **Models are
 data — an init function plus a predict function — not mutable objects.**
@@ -24,7 +24,7 @@ If you've written `gen_server` state loops, this shape is familiar: pure
 functions threaded through an explicit state value — no hidden training
 session object, no side effects between steps.
 
-## 19.0 Setup
+## 20.0 Setup
 
 Every example in this chapter needs these. In a Livebook cell, or in
 `mix.exs` for a project:
@@ -34,10 +34,10 @@ Mix.install([
   {:axon, "~> 0.8"},
   {:nx, "~> 0.13"},
   {:exla, "~> 0.13"},
-  {:scidata, "~> 0.1"},      # MNIST downloads (§19.1)
-  {:polaris, "~> 0.1"},      # optimizers and schedules (§19.1)
-  {:vega_lite, "~> 0.1"}     # loss curves (§19.5)
-  # {:bumblebee, "~> 0.7"}   # §19.4 fine-tuning only
+  {:scidata, "~> 0.1"},      # MNIST downloads (§20.1)
+  {:polaris, "~> 0.1"},      # optimizers and schedules (§20.1)
+  {:vega_lite, "~> 0.1"}     # loss curves (§20.5)
+  # {:bumblebee, "~> 0.7"}   # §20.4 fine-tuning only
 ])
 ```
 
@@ -45,7 +45,7 @@ Mix.install([
 the compiler raises `expected compiler callback __jit__/5 is missing`. Use
 `EXLA`, or drop `compiler:` and let the default apply.
 
-## 19.1 MNIST End-to-End (The Canonical Walkthrough)
+## 20.1 MNIST End-to-End (The Canonical Walkthrough)
 
 ### Step 1 — Data
 
@@ -202,7 +202,7 @@ The builder pipeline reads top-down, and each stage is just data:
 
 Nothing hides in macro magic — the loop is a reduction over your stream
 with a state struct threaded through. That is why you can inject callbacks
-anywhere (§19.5) or abandon it for §19.2's manual version.
+anywhere (§20.5) or abandon it for §20.2's manual version.
 
 Two contract details worth pinning down:
 
@@ -245,7 +245,7 @@ Defaults before dogma:
 Adam converges with little tuning; SGD rewards schedules and momentum with
 slightly better generalization. On MNIST-scale problems either clears 95%
 quickly — the engineering margin lives in data handling, metrics, and
-serving (Ch 21), not in optimizer micro-choice.
+serving (Ch 22), not in optimizer micro-choice.
 
 ### Step 5 — Single-image inference
 
@@ -265,7 +265,7 @@ test_image
 required. Models always expect batched input, which is why the slice keeps
 the `{1, 784}` dimension rather than flattening it to `{784}`.
 
-## 19.2 Custom Training Loop With `defn + grad`
+## 20.2 Custom Training Loop With `defn + grad`
 
 When you need non-standard losses or full control over the update:
 
@@ -313,7 +313,7 @@ When to use which:
 - `Axon.Loop` → standard supervised learning (batching, metrics, callbacks)
 - `defn + grad` → custom losses, gradient surgery, RL, research experiments
 
-## 19.3 CNNs for Spatial Data
+## 20.3 CNNs for Spatial Data
 
 ```elixir
 cnn_model =
@@ -359,10 +359,10 @@ Convolutions hard-code local receptive fields with few weights
 (3×3×channels) and pool for shift tolerance — one function applied across
 positions, the same reuse-over-copy instinct as good Erlang.
 
-## 19.4 Transfer Learning With Bumblebee Weights
+## 20.4 Transfer Learning With Bumblebee Weights
 
-Ch 20 is the full Bumblebee tour; here it appears only as a source of
-pre-trained weights. **The data pipeline must be rewired** — §19.1's MNIST
+Ch 21 is the full Bumblebee tour; here it appears only as a source of
+pre-trained weights. **The data pipeline must be rewired** — §20.1's MNIST
 stream yields `{images {B, 784}, one_hot_labels}`, and a ViT expects
 `{B, 224, 224, 3}` with integer class labels. Reusing `train_data` here fails
 on shape before it ever reaches the loss.
@@ -404,7 +404,7 @@ loop =
   |> Axon.Loop.metric(:accuracy)
 
 # train_data here is a NEW stream yielding {images {B,224,224,3} f32, labels {B} s32}
-# — not §19.1's MNIST stream.
+# — not §20.1's MNIST stream.
 Axon.Loop.run(loop, image_data, params, epochs: 3, compiler: EXLA)
 ```
 
@@ -428,7 +428,7 @@ Head-only training solves most adaptation tasks; escalate to phase two only
 when validation accuracy plateaus below target. Every epoch spent relearning
 general features is an epoch wasted.
 
-## 19.5 Watching Training: Metrics History
+## 20.5 Watching Training: Metrics History
 
 ```elixir
 {:ok, history_agent} = Agent.start_link(fn -> [] end)
@@ -453,7 +453,7 @@ accuracies = Enum.map(history, &Nx.to_number(&1["accuracy"]))
 
 Full VegaLite loss-curve bodies and heatmap rendering are canonical in the
 labs — see LAB2 §2 (logistic-regression metrics + confusion matrix with
-`Scholar.Metrics`) and LAB4 §6 (CNN confusion matrix). In Livebook,
+`Scholar.Metrics`) and LAB4 §7 (CNN confusion matrix). In Livebook,
 `Axon.Loop.kino_vega_lite_plot/4` pushes each iteration's metric
 to a `Kino.VegaLite` plot in one call — worth using instead of the
 hand-rolled history agent when you only want a curve. Keep the manual version
@@ -465,7 +465,7 @@ Loss curves say *how much* the model is learning; a confusion matrix says
 *what it confuses*. The bright diagonal is correct predictions;
 off-diagonal mass is the error budget — e.g. a dark cell at (true 4,
 predicted 9) points at specific data rather than generic underfitting.
-For full collection + heatmap bodies, see LAB2 §2 and LAB4 §6.
+For full collection + heatmap bodies, see LAB2 §2 and LAB4 §7.
 
 ### Overfitting: Signs and Remedies
 
@@ -481,7 +481,7 @@ capacity or training time, not regularization.
 Axon is for **neural** networks. For classical ML — logistic regression,
 decision trees, k-means, a tabular model with a few thousand rows — the
 right tool is `Scholar`, which implements scikit-learn's algorithms as
-`defn` functions on the same backends (Ch 13 §13.4, lab LAB2):
+`defn` functions on the same backends (Ch 14 §14.4, lab LAB2):
 
 ```elixir
 model = Scholar.Linear.LogisticRegression.fit(x, y, num_classes: 2)
@@ -509,7 +509,7 @@ trained_state =
 
     if val_loss < Agent.get(best, & &1.loss) do
       Agent.update(best, fn _ -> %{loss: val_loss, epoch: state.epoch} end)
-      persist_checkpoint(state)   # your save call — see §19.7
+      persist_checkpoint(state)   # your save call — see §20.7
     end
 
     {:continue, state}
@@ -547,9 +547,9 @@ mnist_model
 ```
 
 `Axon.Loop.checkpoint/2` is also the right answer to "how do I persist the
-best model" — see §19.7.
+best model" — see §20.7.
 
-## 19.6 Custom Layers
+## 20.6 Custom Layers
 
 ```elixir
 gelu_plus_act = fn x, _key -> Axon.Activations.gelu(x) end
@@ -572,7 +572,7 @@ Rules: layer functions receive inputs plus a trailing random `key`;
 `:he_normal`, `:zeros`, ...). Use for novel activations, attention variants,
 or wrapping raw Nx ops.
 
-## 19.7 Saving and Loading Trained Models
+## 20.7 Saving and Loading Trained Models
 
 An `Axon.ModelState` is tensors plus the model spec, so persistence reduces
 to serialization — with one non-negotiable step. **You must copy every tensor
@@ -610,11 +610,11 @@ Caveats separating toys from production:
 
 - Tensor *payloads* survive `term_to_binary` as plain binaries (stable
   across OTP releases), but treat the wrapper as a BEAM-internal format.
-- Ch 21's `ML.Persistence` goes further with explicit type+shape encoding so
+- Ch 22's `ML.Persistence` goes further with explicit type+shape encoding so
   loads are backend-agnostic.
 - Store the model spec alongside the parameters; parameters without their
   graph are opaque bytes. Pair saved model blobs with JSON metadata
-  (`saved_at`, shapes, training config) — Ch 21's blueprint shows the pattern.
+  (`saved_at`, shapes, training config) — Ch 22's blueprint shows the pattern.
 
 For cross-language interop, export raw tensors (`Nx.to_binary/1` per
 parameter plus a manifest) rather than hoping for framework-level formats.
@@ -627,7 +627,7 @@ parameter plus a manifest) rather than hoping for framework-level formats.
   AdamW, schedulers, gradient clipping)
 - [Machine Learning in Elixir](https://pragprog.com/titles/smelixir/machine-learning-in-elixir/)
   (Moriarity) — chapters 4–7 cover this chapter's material in book depth
-- Exercise idea: train §19.1's MLP to >95%, then retrain with dropout
+- Exercise idea: train §20.1's MLP to >95%, then retrain with dropout
   removed and compare test accuracy — regularization you can measure
 - Practice Labs: [Lab 3 — Two Spirals](../part-vii-ai-practice-labs/livebooks/LAB3_axon_spiral.livemd), [Lab 4 — Fashion-MNIST CNN](../part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd), and [Lab 5 — Character-Level LSTM](../part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) — all-new datasets, training discipline, and
   sequence modeling
@@ -648,4 +648,4 @@ parameter plus a manifest) rather than hoping for framework-level formats.
    weights); you train it on your labels.
 </details>
 
-**Next:** [Chapter 20 — Bumblebee: Pre-trained Models](20-bumblebee-pretrained-models.md)
+**Next:** [Chapter 21 — Bumblebee: Pre-trained Models](21-bumblebee-pretrained-models.md)

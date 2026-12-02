@@ -1,11 +1,11 @@
-# Chapter 18 — Backends: EXLA, EMLX & Hardware
+# Chapter 19 — Backends: EXLA, EMLX & Hardware
 
 The single most important architectural idea in Numerical Elixir:
 
 > **The Nx API describes the computation (what). The backend decides how it
 > is executed (how).**
 
-## 18.1 The Layered Architecture
+## 19.1 The Layered Architecture
 
 ```mermaid
 flowchart TD
@@ -46,7 +46,7 @@ own intra-op thread pools beneath that. Your processes stay responsive while
 native threads burn underneath: the Port/NIF discipline, applied to
 accelerators.
 
-## 18.2 Backend Comparison
+## 19.2 Backend Comparison
 
 | Backend | Target | Status | Best For |
 |---------|--------|--------|----------|
@@ -61,7 +61,7 @@ so it appears nowhere in this table. The LibTorch backend is `Torchx`
 
 For **ONNX** models inherited from a Python team, the answer is neither of
 these: use `Ortex` to run the ONNX graph plus `Nx.Serving` to batch it
-(Ch 21). That combination is the practical path for an Erlang shop taking
+(Ch 22). That combination is the practical path for an Erlang shop taking
 delivery of ONNX artifacts.
 
 Speed: BinaryBackend is the ~1x baseline; EXLA/EMLX typically deliver
@@ -81,7 +81,7 @@ The interpreter re-traces on every call — slow, but intermediates survive
 exactly where a compiler would fuse them away. Prototype there; compile
 once the numbers look right.
 
-## 18.3 Configuration
+## 19.3 Configuration
 
 Four setters, and picking the wrong one is the classic "works in `iex`, fails
 in Livebook / fails in the release" bug. They differ in scope:
@@ -96,7 +96,7 @@ in Livebook / fails in the release" bug. They differ in scope:
 A `GenServer` calling `Nx.default_backend/1` in its `init/1` sets the backend
 for *that process only* — every other process, including `Nx.Serving`
 partitions and `Task`s, is unaffected. This is the single most important row
-in the table; Ch 21 revisits it where it bites in production.
+in the table; Ch 22 revisits it where it bites in production.
 
 ```elixir
 # Livebook / IEx — global, so other spawned processes inherit it
@@ -149,7 +149,7 @@ the downloaded XLA archive into the final image. `XLA_FLAGS` passes raw XLA
 flags through. Both belong in Dockerfiles and CI scripts more than in
 Livebooks.
 
-## 18.4 EXLA — XLA Under the BEAM
+## 19.4 EXLA — XLA Under the BEAM
 
 EXLA wraps **XLA** (Accelerated Linear Algebra — Google's compiler behind
 TensorFlow/JAX):
@@ -211,7 +211,7 @@ Two advanced terms you will meet in XLA documentation, defined briefly:
   devices. Nx exposes early sharding support; park it until a single
   accelerator genuinely limits you.
 
-## 18.5 EMLX — Apple Silicon via MLX
+## 19.5 EMLX — Apple Silicon via MLX
 
 EMLX targets Apple's MLX framework, built around unified memory (no copying
 between CPU and GPU):
@@ -236,7 +236,7 @@ share pages between CPU and GPU. Fewer copies, faster dev-loop iteration —
 at the cost of a runtime that only exists on Apple Silicon, so keep the
 deploy target independent of the dev box.
 
-## 18.6 Compatibility Warnings (Read Before Mixing)
+## 19.6 Compatibility Warnings (Read Before Mixing)
 
 > **Verified 2026-08 against nx 0.13.1 / emlx 0.4.1 / bumblebee 0.7.1.**
 > This combination is a moving target — re-check before you hit it.
@@ -254,7 +254,7 @@ Rule of thumb:
 - Plain Nx/defn exploration on Apple Silicon → **EMLX** fine
 - Deterministic debugging/CI → **BinaryBackend**
 
-## 18.7 The Architectural Payoff
+## 19.7 The Architectural Payoff
 
 ```mermaid
 flowchart TD
@@ -268,7 +268,7 @@ flowchart TD
 This is the same boundary discipline as calling into a Port/NIF from Erlang —
 now applied to accelerators.
 
-## 18.8 A Benchmarking Harness
+## 19.8 A Benchmarking Harness
 
 Opinions about backends deserve measurements. Benchee makes the comparison
 one command deep:
@@ -327,8 +327,8 @@ Reading the report with Erlang eyes:
 - [Nx backends guide](https://hexdocs.pm/nx/backends.html) — write your own
   toy backend; the best way to learn the behaviour contract
 - [XLA docs](https://openxla.org/xla) — what fusion/layout optimization
-  actually do under §18.4
-- Exercise idea: run the §18.4 demo with `Nx.Defn.Evaluator`, then EXLA, and
+  actually do under §19.4
+- Exercise idea: run the §19.4 demo with `Nx.Defn.Evaluator`, then EXLA, and
   compare timings on `{32, 784}×{784, 256}` — then change batch size and
   watch the recompile happen in the logs
 - Practice Lab: [Lab 1 — Nx Optimization](../part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd)
@@ -347,4 +347,4 @@ Reading the report with Erlang eyes:
 3. `EXLA.Backend` (works everywhere incl. macOS CPU).
 </details>
 
-**Next:** [Chapter 19 — Training Models with Axon](19-training-with-axon.md)
+**Next:** [Chapter 20 — Training Models with Axon](20-training-with-axon.md)

@@ -1,4 +1,4 @@
-# Chapter 8 — The Compilation Model
+# Chapter 9 — The Compilation Model
 
 An Erlang developer already knows the destination: BEAM bytecode. This
 chapter confirms there is no runtime surprise waiting — and shows exactly
@@ -10,12 +10,12 @@ where Elixir adds steps.
 > the incremental-build graph Mix maintains for you. Nothing about the
 > artifact differs; only the front end does.
 
-## 8.1 From `.ex` to Execution
+## 9.1 From `.ex` to Execution
 
 ```mermaid
 flowchart TD
     SRC["Elixir source (.ex)"] --> AST["Parse → AST"]
-    AST --> EXP["Macro expansion<br/>← Ch 06 lives here"]
+    AST --> EXP["Macro expansion<br/>← Ch 07 lives here"]
     EXP --> LOW["Lowered to Erlang/BEAM code"]
     LOW --> BC["BEAM bytecode (.beam)"]
     BC --> VM["BEAM VM / OTP"]
@@ -26,7 +26,7 @@ Steps at a high level:
 
 1. **Parse** — source becomes the internal AST representation
 2. **Macro expansion** — macros execute at compile time, transform/generate
-   code (types from Ch 07 are checked around here too)
+   code (types from Ch 08 are checked around here too)
 3. **Compilation** — resulting program compiled to BEAM-compatible modules
 4. **`.beam` output** — same file format Erlang produces
 5. **Runtime** — OTP executes them exactly as Erlang modules
@@ -104,7 +104,7 @@ the `elixir` OTP application, and the dependency list is computed from your
 Mix builds its lookup tables here. Delete the directory and protocol calls
 get slower; nothing breaks.
 
-**`.mix/compile.elixir` is the incremental-build state.** §8.5 is about what
+**`.mix/compile.elixir` is the incremental-build state.** §9.5 is about what
 that file records.
 
 ### Inside the `.beam`: Chunks
@@ -141,7 +141,7 @@ Chunks worth knowing by name:
 | `ExpT` (`exports`) | the interface Erlang tooling dispatches on |
 
 Ask for `abstract_code` and you get the **expanded** program: macros from
-Ch 06 are gone by now, and types were checked around Ch 07's stage. The
+Ch 07 are gone by now, and types were checked around Ch 08's stage. The
 forms come back as Erlang `erl_parse` trees, because at that point the
 code *is* Erlang-shaped. One caveat: Elixir stores debug info in its own
 format, so `abstract_code` needs the Elixir compiler backend on the code
@@ -175,7 +175,7 @@ and the opcode sequence matches modulo label numbers and line info. The
 only meaningful difference anywhere in either file: the module atom reads
 `'Elixir.Hello'`.
 
-## 8.2 `.ex` vs `.exs`
+## 9.2 `.ex` vs `.exs`
 
 | Extension | Purpose | Execution |
 |-----------|---------|-----------|
@@ -215,7 +215,7 @@ Elixir.Hello.beam
 `--ignore-module-conflict`, `--verbose`, and `--profile time`. Everything
 else is configured through `mix.exs` (`:docs`, `:debug_info`).
 
-## 8.3 What Is Identical at Runtime
+## 9.3 What Is Identical at Runtime
 
 Nothing below the language layer changed:
 
@@ -239,7 +239,7 @@ flowchart TD
 
 Modules load **interactively** (on demand from the code path — your dev
 shell) or **embedded** (everything up front at boot — what releases use;
-Ch 09's `RELEASE_MODE` flips it). Either way the two-version model holds:
+Ch 10's `RELEASE_MODE` flips it). Either way the two-version model holds:
 each module has at most a *current* and an *old* incarnation. Redefine a
 module and the new code becomes current immediately, while any process
 still executing the old incarnation keeps running it until
@@ -256,10 +256,10 @@ iex> Hello.v()
 Same machinery an Erlang hot upgrade lives inside — the redefine-and-purge
 dance your shell's `l(Module)` performs (`l/1` in `erl` comes from the `c`
 module: `` c:l(Hello) ``; in IEx the equivalent is `recompile()`). Here it is
-reached through `defmodule` re-evaluation. Ch 09 §9.8 shows processes being
+reached through `defmodule` re-evaluation. Ch 10 §10.8 shows processes being
 walked across versions deliberately, `code_change` and all.
 
-## 8.4 Where Kernel Meets `:erlang` (BIF Inlining)
+## 9.4 Where Kernel Meets `:erlang` (BIF Inlining)
 
 Many Kernel functions are **inlined by the compiler into their Erlang
 counterparts** in the `:erlang` module — the BIFs you already know. Capture a
@@ -283,7 +283,7 @@ imported and *cannot be excluded or overridden*. They aren't functions at
 all; they're the language's irreducible core, handled directly by the
 compiler.
 
-## 8.5 Compile-Time Dependencies & Incremental Recompiles
+## 9.5 Compile-Time Dependencies & Incremental Recompiles
 
 Edit one module, watch Mix recompile ten — this is Mix's dependency graph
 at work, and it has no Erlang-make analogue worth missing. While compiling
@@ -350,7 +350,7 @@ modules; put them behind small facade modules so the cascade stops there.
 A shrinking `compile-connected` set is the health metric for large
 codebases' build times.
 
-## 8.6 Key Takeaway
+## 9.6 Key Takeaway
 
 > **Elixir changes the programming experience more than it changes the
 > runtime model.**
@@ -368,7 +368,7 @@ Erlang.
 - [`Code` module](https://hexdocs.pm/elixir/Code.html) — `compile_string`,
   `quoted_to_algebra`; program the compiler yourself for a day
 - [`mix xref`](https://hexdocs.pm/mix/Mix.Tasks.Xref.html) — the full graph
-  command reference behind §8.5's recompilation management
+  command reference behind §9.5's recompilation management
 - [BEAM module docs (`:code`, `:compile`)](https://www.erlang.org/doc/apps/compiler) —
   the Erlang-side view of the same pipeline
 - [Erlang Efficiency Guide: modules and functions](https://www.erlang.org/doc/system/code_mod.html)
@@ -377,7 +377,7 @@ Erlang.
 - Exercise idea: compile a tiny `.ex` by hand with `elixirc`, then inspect the
   `.beam` with
   `beam_lib:chunks("Elixir.Hello.beam", [abstract_code])` from an Erlang shell
-- Exercise idea: reproduce §8.5's struct cascade yourself — write `U` with a
+- Exercise idea: reproduce §9.5's struct cascade yourself — write `U` with a
   struct and `V` with a `%U{}` pattern, add a field to `U`, and watch how many
   files recompile. Then delete the pattern and repeat.
 
@@ -395,7 +395,7 @@ Erlang.
 <details><summary>Answers</summary>
 
 1. Macros expand after parsing; type checking operates on expanded forms
-   (Ch 07 diagnostics reference expanded call sites).
+   (Ch 08 diagnostics reference expanded call sites).
 2. Script: `.exs`. Library module: `.ex`.
 3. Add its `_build/<env>/lib/*/ebin` to the path and call
    `'Elixir.MyModule':fun(Args).` from the Erlang shell (or
@@ -403,7 +403,7 @@ Erlang.
    `Hello` in an Erlang shell is a *variable*.
 4. `%Struct{}` patterns embed the field layout at each using module's
    compile time (a compile-time dependency), so dependents must recompile
-   to see the new layout. §8.5 measures it: adding a field recompiles both
+   to see the new layout. §9.5 measures it: adding a field recompiles both
    files; replacing the pattern with a plain remote call recompiles one.
 5. No — it compiles to bytecode and runs it, just without writing the `.beam`.
    A `.exs` inside `lib/` is silently ignored by `mix compile`, which is the
@@ -414,4 +414,4 @@ Erlang.
    lookups into static dispatch.
 </details>
 
-**Next:** [Chapter 9 — Mix, Releases & Running OTP Apps](09-mix-releases-and-running-otp-apps.md)
+**Next:** [Chapter 10 — Mix, Releases & Running OTP Apps](10-mix-releases-and-running-otp-apps.md)

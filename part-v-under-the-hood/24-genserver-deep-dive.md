@@ -1,9 +1,9 @@
-# Chapter 23 — GenServer Under the Microscope
+# Chapter 24 — GenServer Under the Microscope
 
 `GenServer` is the most used behaviour in Elixir and the least understood:
 most people learn its *callback shapes* and never see the machinery that
 makes them work. You are in a position to skip that gap — you have written
-the raw receive loop yourself (22.7). This chapter opens the box: what
+the raw receive loop yourself (23.7). This chapter opens the box: what
 `:gen_server` actually does for you, one request at a time, and where the
 bodies are buried.
 
@@ -15,9 +15,9 @@ bodies are buried.
 > differences are ergonomic: atoms instead of quoted messages,
 > `handle_continue`, better stacktraces, `child_spec` generation.
 
-## 23.1 What the Behaviour Buys You
+## 24.1 What the Behaviour Buys You
 
-Your hand-rolled counter from §22.7 had a loop, a reply convention, and
+Your hand-rolled counter from §23.7 had a loop, a reply convention, and
 nothing else. Compare what production traffic demands:
 
 | Concern | Hand-rolled loop | `gen_server` |
@@ -38,7 +38,7 @@ traffic with reserved priorities. Your loop never answers them; a
 loop in production** — not because loops fail, but because they are blind to
 the tooling.
 
-## 23.2 The Two Sides of Every GenServer Module
+## 24.2 The Two Sides of Every GenServer Module
 
 Every module splits into a **client API** (functions other processes call)
 and **callback modules** (functions `gen_server` invokes). Keeping them
@@ -80,9 +80,9 @@ iex> Stack.pop()
 Note the discipline points:
 
 - **`use GenServer` generates `child_spec/1`** so the module can appear
-  directly in a supervision tree (Ch 24). It also provides default callbacks
+  directly in a supervision tree (Ch 25). It also provides default callbacks
   you have not defined — which is why omitting `handle_info/2` compiles yet
-  leaks (23.4).
+  leaks (24.4).
 - **The API functions never touch state.** They package requests. All state
   lives in the last argument of the callbacks and is returned, not mutated.
 - **`@impl true`** on every callback — typos like `handle_cal` become
@@ -103,10 +103,10 @@ handlers defer work to a step that runs *after* the mailbox is polled once
 more — ideal for expensive post-start setup without delaying startup
 itself, and far cleaner than sending yourself an init message by hand.
 
-## 23.3 Anatomy of a `call` — the Real Protocol
+## 24.3 Anatomy of a `call` — the Real Protocol
 
 `GenServer.call/3` is not magic. It is precisely the monitor-plus-ref
-pattern from §22.4, executed on the caller's side:
+pattern from §23.4, executed on the caller's side:
 
 ```elixir
 # simplified but faithful — what GenServer.call/3 does:
@@ -132,13 +132,13 @@ end
 This is the protocol as it was written for OTP 23 and earlier, and it is
 still the clearest way to think about `call/3`. On OTP 24+ the real
 implementation swaps `ref` for an **alias** (`{self(), alias}` instead of
-`{self(), ref}`) — see §22.4's alias note. The semantics are identical: one
+`{self(), ref}`) — see §23.4's alias note. The semantics are identical: one
 token identifies one reply, one monitor detects the server's death. Read the
 `ref` version as the model; read the `:gen_server` source for the mechanism.
 
 The server side recognizes the `:"$gen_call"` tag, invokes your
 `handle_call/3`, and sends `{ref, reply}` back. Because the receive matches
-on the unique ref (with the receive-mark optimization from §22.2), a caller
+on the unique ref (with the receive-mark optimization from §23.2), a caller
 waiting on a busy server stays cheap; because it monitors, a dead server is
 detected instantly instead of waiting out a 5-second timeout.
 
@@ -206,7 +206,7 @@ end
 Deferred replies are also how long-poll style APIs avoid holding the whole
 server hostage.
 
-## 23.4 `handle_info` — Where Stray Messages Go
+## 24.4 `handle_info` — Where Stray Messages Go
 
 Messages that arrive without the `$gen_call`/`$gen_cast` envelope land in
 `handle_info/2`. Sources you *will* meet: `Process.send_after/3` timers,
@@ -225,7 +225,7 @@ end
 Silent dropping is not merely impolite — it hides protocol bugs for months.
 A log line converts them into day-one discoveries.
 
-## 23.5 Idle Timeouts and Hibernation
+## 24.5 Idle Timeouts and Hibernation
 
 Two knobs control a server's behavior between messages:
 
@@ -255,7 +255,7 @@ end
 > Timeout}` from `gen_server` callbacks. Elixir adds nothing but syntax —
 > including the `{noreply, State, :hibernate}` fourth-element form.
 
-## 23.6 `terminate/2` — the Truth Table
+## 24.6 `terminate/2` — the Truth Table
 
 `terminate/2` is a cleanup hook, not a destructor. Whether it runs depends
 on how death arrives — the dividing line is whether termination is
@@ -286,13 +286,13 @@ signal:
 
 This is why servers holding resources (sockets, files, NIF handles) set
 `Process.flag(:trap_exit, true)` in `init/1`, and why supervisors give
-children a shutdown grace period (Ch 24).
+children a shutdown grace period (Ch 25).
 
 And the corollary that saves production nights: **do not put correctness-
 critical work only in `terminate/2`** — a kill or untrapped crash skips it.
 Persist incrementally, or make recovery cheap instead of shutdown perfect.
 
-## 23.7 Debugging a Live Server
+## 24.7 Debugging a Live Server
 
 The `:sys` module works identically to Erlang — because it *is* it:
 
@@ -334,9 +334,9 @@ for `stats.messages_in`. And the counters only move once you have called
 call inside a callback.
 
 For whole-tree views, `:observer.start()` (from a GUI-capable node) shows
-mailbox depths, memory, and supervisor structure live — Ch 24 uses it again.
+mailbox depths, memory, and supervisor structure live — Ch 25 uses it again.
 
-## 23.8 The Pitfall Catalog
+## 24.8 The Pitfall Catalog
 
 Each of these is a production incident with a name:
 
@@ -347,11 +347,11 @@ Each of these is a production incident with a name:
   `handle_continue`, or go async via `cast`/messages.
 - **Blocking callbacks.** A 200 ms HTTP call inside `handle_call` freezes
   every queued request behind it — and the callers' 5 s timeouts start
-  ticking meanwhile. Fix: defer via Task + deferred reply (23.3), or move
+  ticking meanwhile. Fix: defer via Task + deferred reply (24.3), or move
   the work to dedicated workers.
 - **Unbounded mailbox.** Casting faster than handling turns the mailbox into
   an invisible queue with no backpressure and no observability until the
-  node OOMs. Fix: demand-based flow (GenStage/Broadway, Ch 13), bounded
+  node OOMs. Fix: demand-based flow (GenStage/Broadway, Ch 14), bounded
   worker pools, or drop-and-count semantics.
 - **State bloat.** Accumulating full histories "for debugging" grows heaps
   and GC times monotonically. Fix: cap, summarize, or externalize (ETS/
@@ -359,10 +359,10 @@ Each of these is a production incident with a name:
 - **Reads through a bottleneck.** A cache GenServer answering 20 k reads/s
   serializes what could be parallel. Fix: an `:ets` table owned by a stable
   process (often a dedicated owner under the supervisor), with the GenServer
-  handling only writes (Ch 22 §22.7, Ch 13's Broadway/Ecto notes).
+  handling only writes (Ch 23 §23.7, Ch 14's Broadway/Ecto notes).
 - **Catching everything in callbacks.** Rescuing around business logic
   converts crashes into corrupted-state zombies — the opposite of let-it-
-  crash. Let the supervisor restart clean (Ch 24); rescue only at boundaries.
+  crash. Let the supervisor restart clean (Ch 25); rescue only at boundaries.
 
 ## Explore More
 
@@ -414,6 +414,6 @@ Each of these is a production incident with a name:
    skip it — so critical persistence cannot rely on it.
 </details>
 
-**Next:** [Chapter 24 — Supervisors & Restart Trees](24-supervision-deep-dive.md)
+**Next:** [Chapter 25 — Supervisors & Restart Trees](25-supervision-deep-dive.md)
 
 

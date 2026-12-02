@@ -1,4 +1,4 @@
-# Chapter 10 — Phoenix & LiveView
+# Chapter 11 — Phoenix & LiveView
 
 Phoenix is the flagship of the Web domain — and for Erlang developers it is
 the most natural fit in the ecosystem: its real-time model maps directly onto
@@ -7,7 +7,7 @@ BEAM concepts you already use.
 The chapter's core claim, proven below: **LiveView is a GenServer whose
 mailbox receives DOM events and whose "reply" is a diffed UI update.**
 
-## 10.1 The Architecture Is OTP
+## 11.1 The Architecture Is OTP
 
 ```mermaid
 flowchart TD
@@ -93,7 +93,7 @@ Two facts worth having on hand when something misbehaves:
 - Your LiveView module runs in **its own process**, spawned per tab beneath
   the endpoint's supervision. Crash it and the client reconnects and
   remounts fresh; the transport and every other user survive untouched.
-- PubSub rides on `:pg` — Erlang process groups, OTP 23+. Presence (§10.5)
+- PubSub rides on `:pg` — Erlang process groups, OTP 23+. Presence (§11.5)
   layers replica-consistent metadata on exactly that machinery.
 
 The raw Erlang baseline shows what you stop maintaining. With
@@ -110,7 +110,7 @@ Phoenix hands you the registry (`PubSub.subscribe/2`), the heartbeat, the
 diffing, and recovery — all as ordinary supervised processes you can find
 in Observer.
 
-## 10.2 Stateless Web vs LiveView
+## 11.2 Stateless Web vs LiveView
 
 **Traditional:** every request pays deserialize → authorize → fetch state →
 compute → serialize, with state parked in DB/Redis/session store.
@@ -155,10 +155,10 @@ and compares with the last result. Only changed fragments travel:
 Rendering cost therefore lives in *your* process and scales with what
 changed, not what the page contains. Two disciplines follow directly:
 keep `socket.assigns` minimal (every assign participates in diffing), and
-never park large blobs there — streams (§10.5) and external processes are
+never park large blobs there — streams (§11.5) and external processes are
 the right homes for collections and heavy data.
 
-## 10.3 How Phoenix Generates HTML
+## 11.3 How Phoenix Generates HTML
 
 Templates in Phoenix are **not** parsed at request time. Every
 `.html.heex` file is compiled to an ordinary Elixir function at build
@@ -239,7 +239,7 @@ Three properties fall out of this shape:
 - **Rendering is just building a list.** No interpreter walks a DOM; the
   template *is* the code, and the BEAM compiles it like any other.
 - **Static parts are binaries** evaluated once per call — which is what
-  LiveView exploits for diffing (§10.2): the static chunks are shared,
+  LiveView exploits for diffing (§11.2): the static chunks are shared,
   only the dynamic holes re-evaluate.
 - **Escaping is inline and unconditional** — each hole passes through
   `Phoenix.HTML` safe conversion, so injecting `<script>` in `@title`
@@ -258,12 +258,12 @@ Three properties fall out of this shape:
 
 `render/1` in a LiveView uses the *same* HEEx compiler — the only
 difference is the caller: a controller renders once per request, a
-LiveView re-renders per event into the diffing pipeline of §10.2.
+LiveView re-renders per event into the diffing pipeline of §11.2.
 Components (`<.component />`) work identically in both, which is why the
 generated `mix phx.new --live` app shares one `CoreComponents` module
 between controller views and LiveViews.
 
-## 10.4 The Minimal Mental Model
+## 11.4 The Minimal Mental Model
 
 A LiveView is a GenServer whose "messages" include DOM events and whose
 "reply" is a diffed UI update:
@@ -297,7 +297,7 @@ The full callback surface, mapped to what each message means:
 | `handle_params/3` | URL params change | `handle_call` variant |
 | `terminate/2` | process exits | best-effort cleanup |
 
-`terminate/2` deserves the caution flag it gets in Ch 23: it is **not
+`terminate/2` deserves the caution flag it gets in Ch 24: it is **not
 reliable** unless the process has `Process.flag(:trap_exit, true)` set. A
 LiveView killed by the supervisor's `brutal_kill`, or any untrapped exit,
 skips it entirely. Put anything that must happen on a schedule or in a
@@ -320,12 +320,12 @@ Note that `mount/3` runs twice per tab: once during the initial HTTP render
 and subscriptions belong behind the `connected?/1` check so static HTML
 generation stays side-effect free.
 
-## 10.5 Step-by-Step: First Real-Time App
+## 11.5 Step-by-Step: First Real-Time App
 
 ```bash
 mix phx.new realtime_demo --live     # generates app + LiveView setup
 cd realtime_demo
-mix ecto.create && mix ecto.migrate  # optional if you keep the DB (Ch 11)
+mix ecto.create && mix ecto.migrate  # optional if you keep the DB (Ch 12)
 mix phx.server                       # http://localhost:4000
 ```
 
@@ -474,7 +474,7 @@ Properties worth internalizing:
 Rule of thumb: assigns for scalar and summary state; streams for
 collections the user scrolls.
 
-## 10.6 Telemetry: Watching the Machine Think
+## 11.6 Telemetry: Watching the Machine Think
 
 Phoenix emits `:telemetry` events at every interesting boundary — the same
 instrumentation convention you know from OTP libraries that wrap `logger`:
@@ -510,7 +510,7 @@ Logging it raw is the single most common telemetry bug.
 
 In production, `Telemetry.Metrics` aggregates the same events into console,
 StatsD, or Prometheus reporters — metrics without an agent process invented
-by you. Combined with Observer (§10.5) you get both micro views (one
+by you. Combined with Observer (§11.5) you get both micro views (one
 process) and macro views (fleet-wide rates) on day one.
 
 ### Phoenix 1.7–1.8 specifics an Erlang reader will trip on
@@ -543,15 +543,15 @@ Auth is one command: `mix phx.gen.auth Accounts User users` generates
 sign-up, log-in, log-out, password reset, and confirmation-email flows
 against `Accounts`, plus a `live_session` block in the router that enforces
 authentication in `on_mount` — which is the LiveView-native way to guard a
-LiveView, and where Ch 27's `live_session` explanation becomes load-bearing.
+LiveView, and where Ch 28's `live_session` explanation becomes load-bearing.
 
-## 10.7 Companion Rendering: LiveView Native
+## 11.7 Companion Rendering: LiveView Native
 
 Same LiveView, native widgets: LiveView Native (`~LVN` sigil) compiles the
 template to SwiftUI/Jetpack Compose components instead of HTML. Assigns
 diffing, `handle_event/3`, and streams work unchanged — the phone is a thin
 native client on the LiveView wire protocol (online-only). Full example and
-offline-first alternatives (Mob/Dala): Ch 16 §16.4.
+offline-first alternatives (Mob/Dala): Ch 17 §17.4.
 
 ## Explore More
 
@@ -561,7 +561,7 @@ offline-first alternatives (Mob/Dala): Ch 16 §16.4.
   handle_event lifecycle diagram is worth printing
 - [Presence guide](https://hexdocs.pm/phoenix/presence.html) — CRDT-based
   presence built on PubSub; zero extra infra
-- Exercise idea: build the presence demo from §10.5, then kill a node
+- Exercise idea: build the presence demo from §11.5, then kill a node
   (`kill -9` the daemon!) and watch Presence update across survivors —
   fault tolerance as a spectator sport
 
@@ -586,4 +586,4 @@ offline-first alternatives (Mob/Dala): Ch 16 §16.4.
    results/`:DOWN` messages.
 </details>
 
-**Next:** [Chapter 11 — Ecto: The Data Layer](11-ecto-the-data-layer.md)
+**Next:** [Chapter 12 — Ecto: The Data Layer](12-ecto-the-data-layer.md)

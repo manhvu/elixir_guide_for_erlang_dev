@@ -71,7 +71,7 @@ Every GenServer you write in Elixir uses this exact mechanism:
 
 ```elixir
 defmodule Counter do
-  use GenServer   # ← use injects @behaviour + boilerplate via macros (Ch 06)
+  use GenServer   # ← use injects @behaviour + boilerplate via macros (Ch 07)
 
   @impl true
   def init(arg), do: {:ok, arg}
@@ -116,7 +116,7 @@ defmodule JobQueue do
   @callback timeout(args :: map()) :: pos_integer()
   @optional_callbacks timeout: 1    # implement if you need it; ignore if not
 
-  defmacro __using__(_opts) do      # libraries usually ship this too (Ch 06)
+  defmacro __using__(_opts) do      # libraries usually ship this too (Ch 07)
     quote do
       @behaviour JobQueue
     end
@@ -302,7 +302,7 @@ so `for: Map` is genuinely safe. Write `defimpl Describe, for: Payment`
 instead, or use `@derive`.
 
 The same dispatch-on-data idea extends across the ecosystem: Nx's
-`Nx.Container` (Ch 17), Phoenix's HTML-safety protocol, JSON encoders — all
+`Nx.Container` (Ch 18), Phoenix's HTML-safety protocol, JSON encoders — all
 `defprotocol` + `defimpl`.
 
 ### Four Protocols, Implemented Live
@@ -434,36 +434,12 @@ These four keywords confuse everyone once; learn them once here:
 | `use Foo` | invoke `Foo.__using__/1` macro → injects code into YOUR module | none — metaprogramming |
 
 `use` is the heavyweight: `use GenServer` doesn't just declare a behaviour,
-it writes default child-spec/callback boilerplate into your module (Ch 06
+it writes default child-spec/callback boilerplate into your module (Ch 07
 shows exactly what gets injected).
 
 ## 5.4 Structs in Idiomatic Use
 
 Canonical syntax lives in Ch02 §2.3 (`defmodule User` with `@enforce_keys`, `defstruct`, `%User{}` match, `%{user | age: 30}` update) — not repeated here. Idioms on top of it: construct via `%__MODULE__{id: id} |> struct!(attrs)` (raises on unknown keys); update via `%{user | field: v}` (same-type only, `KeyError` on typos); avoid `Map.put/3` on structs (silently grows undeclared fields).
-
-## 5.5 The Process Toolbox You Don't Have to Build
-
-Map, not manual — thin wrappers over `spawn`/`gen_server`/`supervisor` you already know. Canonical homes: Ch22 (processes/ETS/`Registry`), Ch23 (`GenServer`/`Agent`), Ch24 (`Supervisor`/`Task.Supervisor`/`DynamicSupervisor`).
-
-| Module | What it gives you | Erlang equivalent you'd write |
-|--------|-------------------|-------------------------------|
-| `Agent` | minimal state-holding process | `gen_server` with one handle_call |
-| `Task` | one-shot async computation + await | spawn + receive dance |
-| `Task.Supervisor` | supervised tasks (restartable, linked safely) | custom supervisor for workers |
-| `GenServer` | generic client/server | `gen_server` itself |
-| `Supervisor` | child specs & restart strategies | `supervisor` |
-| `Registry` | key→process lookup, local names | gproc-style registry |
-| `Application` | start/stop/config lifecycle | application callback module |
-
-Reach for `Agent` for state-only, `Task` for fire-and-collect, `GenServer` for message kinds/timers; none replace ETS for read-heavy caches (Ch22).
-
-### 5.5.1 Agent — State Without a Server
-
-Pointer — `get`/`update`/`get_and_update` (atomic read-modify-write in the agent) plus named-wrapper pattern. Canonical home: Ch23.
-
-### 5.5.2 Task — The Failure Matrix
-
-Pointer — `async`/`await` (linked, caller dies) vs `Supervisor.async_nolink` + `yield`/`shutdown` (failure as value) vs `async_stream(max_concurrency:)` (parallelism bound, not rate limit). Canonical homes: Ch24 (supervision), Ch26/Ch28 (sagas/fan-out).
 
 ## Explore More
 
@@ -480,9 +456,6 @@ Pointer — `async`/`await` (linked, caller dies) vs `Supervisor.async_nolink` +
 - Exercise idea: implement the same "pluggable serializer" twice — once as a
   behaviour with two modules, once as a protocol with two impls — then note
   which version made the *caller's* life easier and why
-- Exercise: reproduce Ch24's failure matrix in `iex` — a crashing
-  `Task.async`, an `await` timeout, and an `async_nolink` + `yield` — and
-  observe who dies in each case
 
 ## Checkpoint
 
@@ -490,9 +463,6 @@ Pointer — `async`/`await` (linked, caller dies) vs `Supervisor.async_nolink` +
 2. When does a protocol beat a behaviour?
 3. What makes `use GenServer` different from `@behaviour :gen_server`?
 4. Which standard protocol must a type implement for `"#{term}"` to work?
-5. Which `Agent` function makes "read and replace state" atomic?
-6. In `Task.async_stream(..., max_concurrency: 4)`, what exactly does the 4
-   bound — and what does it *not* bound?
 
 <details><summary>Answers</summary>
 
@@ -505,16 +475,10 @@ def encode(term), do: :erlang.term_to_binary(term)
 ```
 2. When selection depends on the value's type rather than a caller-chosen
    module — especially for extending types you don't own.
-3. `use GenServer` is a macro (Ch 06): it declares the behaviour AND injects
+3. `use GenServer` is a macro (Ch 07): it declares the behaviour AND injects
    default child-spec/callback boilerplate into your module.
 4. `String.Chars` — interpolation calls `to_string/1`, which dispatches
    through it (`List.Chars` is its charlist sibling).
-5. `Agent.get_and_update/3` — the `{value, new_state}` pair is computed
-   inside the agent process, so no other client can read or write between
-   the read and the write.
-6. It bounds tasks running *simultaneously* (a parallelism bound). It does
-   not bound requests per unit of time — that's rate limiting (§28.4) —
-   nor total work submitted.
 </details>
 
-**Next:** [Chapter 6 — Metaprogramming & DSLs](../part-ii-language/06-metaprogramming-and-dsls.md)
+**Next:** [Chapter 6 — The Process Toolbox You Don't Have to Build](06-process-toolbox.md)

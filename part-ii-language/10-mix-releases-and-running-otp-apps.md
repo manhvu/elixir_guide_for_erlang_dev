@@ -1,8 +1,8 @@
-# Chapter 9 — Mix, Releases & Running OTP Apps
+# Chapter 10 — Mix, Releases & Running OTP Apps
 
 Chapter 03 gave you daily-driver Mix: `new`, `compile`, `test`, `format`.
 This chapter goes one level deeper — how Mix actually orchestrates the
-compiler you met in Ch 08, how `mix release` assembles a self-contained OTP
+compiler you met in Ch 09, how `mix release` assembles a self-contained OTP
 release, and how to operate a live node: foreground, daemonized, remoted
 into, upgraded while running.
 
@@ -13,10 +13,10 @@ into, upgraded while running.
 >
 > One difference is worth naming before you need it: **the `.appup` file is
 > yours.** rebar3 could generate relups from a callback module; Mix does not,
-> because it cannot know what your processes should do with new state. Ch 09.8
+> because it cannot know what your processes should do with new state. Ch 10.8
 > is the chapter section where that bites.
 
-## 9.1 What Mix Actually Does
+## 10.1 What Mix Actually Does
 
 Mix is an orchestrator, not a compiler. When you run `mix compile`, it:
 
@@ -24,7 +24,7 @@ Mix is an orchestrator, not a compiler. When you run `mix compile`, it:
 2. Resolves and fetches dependencies declared in `deps/0`
 3. Compiles dependencies first, your app last
 4. Tracks per-file changes in manifests so only stale files recompile
-   (the graph Ch 08 §8.5 describes)
+   (the graph Ch 09 §9.5 describes)
 5. Consolidates protocols (Ch 05) so dispatch stops being dynamic — those
    `consolidated/*.beam` files in the build tree are the artifact
 
@@ -41,13 +41,13 @@ flowchart TD
 
 (The `.ez` in older diagrams is Distillery's archive format. Mix does not
 produce archives — deps are plain directories with `ebin/`, the same shape
-you get from `rebar3`. Ch 08 §8.1 shows the tree this produces.)
+you get from `rebar3`. Ch 09 §9.1 shows the tree this produces.)
 
 Build output lands in `_build/<env>/` (see Ch 03 §3.2 for the daily-driver
-map, Ch 08 §8.1 for the tree). The rest of this section is the orchestration
+map, Ch 09 §9.1 for the tree). The rest of this section is the orchestration
 Mix performs on top.
 
-## 9.2 Environments: `MIX_ENV`
+## 10.2 Environments: `MIX_ENV`
 
 Three environments, each a separate build universe:
 
@@ -100,7 +100,7 @@ dev  prod
 > layer running plain `mix deps.compile` *before* setting `MIX_ENV=prod`
 > compiles everything twice and busts the cache.
 
-## 9.3 Custom Tasks and Aliases
+## 10.3 Custom Tasks and Aliases
 
 Mix tasks are just modules — behaviour + naming convention:
 
@@ -178,7 +178,7 @@ end
 Now `mix setup` and `mix check` work like little shell scripts — no plugin
 needed.
 
-## 9.4 Configuration: Compile-Time vs Runtime
+## 10.4 Configuration: Compile-Time vs Runtime
 
 Elixir splits configuration along the question *"when is this value
 evaluated?"* — and getting this right is the single biggest config lesson
@@ -349,7 +349,7 @@ machine-specific values (they freeze into every build), and never
 `import_config "runtime.exs"` from a build-time file — it would evaluate
 at assembly time, defeating its purpose entirely.
 
-## 9.5 How `mix release` Assembles a Release
+## 10.5 How `mix release` Assembles a Release
 
 One command turns `_build/prod` into a self-contained, bootable OTP release:
 
@@ -497,7 +497,7 @@ through `systools:script2boot` to produce `start.boot` — the instruction
 sequence `erl -boot` executes. `start_erl.data` exists so `bin/hello` can
 pair the right private ERTS with the right release version.
 
-## 9.6 Running the OTP App
+## 10.6 Running the OTP App
 
 The `bin/hello` script is a front-end over `release_handler` and plain
 `erl`. Every subcommand maps to an operation you have typed by hand before:
@@ -523,9 +523,9 @@ no `console`; the interactive-shell commands are `start_iex` (boots a fresh
 node) and `remote` (attaches to one already running).
 
 There is deliberately **no `upgrade` command** — hot upgrades need your
-`.appup` knowledge (§9.8), so Mix leaves driving `release_handler` to you.
+`.appup` knowledge (§10.8), so Mix leaves driving `release_handler` to you.
 
-`MIX_ENV` is *not* implied by the task — see §9.2 for the single rule:
+`MIX_ENV` is *not* implied by the task — see §10.2 for the single rule:
 always write the `MIX_ENV=prod` prefix.
 
 Environment variables steer behavior without editing files:
@@ -536,7 +536,7 @@ RELEASE_DISTRIBUTION=name          # longnames — required across hosts / for I
 RELEASE_NODE=myapp@host1           # node identity when DISTRIBUTION=name
 RELEASE_COOKIE=secret-from-vault   # overrides releases/COOKIE
 RELEASE_TMP=/mnt/ramdisk           # where pipes/logs/tmp go
-RELEASE_MODE=interactive           # see §9.6's embedded-vs-interactive note
+RELEASE_MODE=interactive           # see §10.6's embedded-vs-interactive note
 ```
 
 All of these are read by `bin/hello` itself, not by your application — the
@@ -606,11 +606,11 @@ for experiments: `ERL_FLAGS="+sbwt none" bin/hello console`. Prefer
 temporary probes.
 
 `RELEASE_MODE` (default `embedded`) selects the code-loading mode from
-Ch 08: `embedded` preloads modules at boot for faster, more predictable
+Ch 09: `embedded` preloads modules at boot for faster, more predictable
 startup; `interactive` loads on demand. Measure with your own workload —
 the default suits the overwhelmingly common case.
 
-## 9.7 Deploying Releases
+## 10.7 Deploying Releases
 
 A release directory is self-contained: copy it, run it. The VM travels
 inside (`erts-*`), so targets need no Erlang installed — same OS family and
@@ -672,7 +672,7 @@ Packaging, architecture, hygiene, boot, and finally that the running node
 is the OTP release you built against — five commands, five retired
 assumptions.
 
-## 9.8 Hot Code Upgrades — The Deep Dive
+## 10.8 Hot Code Upgrades — The Deep Dive
 
 The capability Erlang made famous survives intact in Mix releases: installing
 a new version **without stopping the node**. Be precise about what ships and
@@ -931,7 +931,7 @@ migrations rarely reverse cleanly, so decide explicitly.
 > have lived through before. Mix changes the packaging and the wrapper
 > script; the upgrade engine is the same battle-tested OTP machinery.
 
-## 9.9 Step-by-Step Exercise
+## 10.9 Step-by-Step Exercise
 
 1. `mix new opsbox --sup`; add `@max_workers` module attribute and a
    supervised GenServer that stores the boot timestamp.
@@ -941,7 +941,7 @@ migrations rarely reverse cleanly, so decide explicitly.
    with defaults; prove they change per boot without rebuilding.
 4. `MIX_ENV=prod mix release`; run `daemon`, then `rpc` a snapshot, then
    `stop`. Confirm `tmp/log/` captured the run.
-5. Bonus (the §9.8 muscle memory): bump to 0.2.0 adding one field to the
+5. Bonus (the §10.8 muscle memory): bump to 0.2.0 adding one field to the
    GenServer state; produce the `.appup`, derive the `relup`, and install it
    into the still-running 0.1.0 daemon.
 
@@ -978,7 +978,7 @@ migrations rarely reverse cleanly, so decide explicitly.
 - [Mix.Release guide — Deployments, hot code upgrades, config providers](https://hexdocs.pm/mix/Mix.Tasks.Release.html)
   — the authoritative reference this chapter follows
 - [OTP: Creating and Upgrading a Target System](https://www.erlang.org/doc/system_principles/create_target) —
-  the machinery `release_handler` implements; read after §9.8
+  the machinery `release_handler` implements; read after §10.8
 - [.appup cookbook](https://www.erlang.org/doc/design_practices/appup_cookbook) —
   instruction recipes for every upgrade shape you'll encounter
 - *Learn You Some Erlang*, ch. "Upgrading" — the classic narrative walk
@@ -988,4 +988,4 @@ migrations rarely reverse cleanly, so decide explicitly.
 - Experiment: set `RELEASE_MODE=interactive` vs default `embedded` and time
   `bin/hello eval "1+1"` cold-boot differences
 
-**Next:** [Chapter 10 — Phoenix & LiveView](../part-iii-ecosystem/10-phoenix-and-liveview.md)
+**Next:** [Chapter 11 — Phoenix & LiveView](../part-iii-ecosystem/11-phoenix-and-liveview.md)

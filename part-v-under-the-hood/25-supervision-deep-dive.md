@@ -1,4 +1,4 @@
-# Chapter 24 — Supervisors Deep Dive: Restart Trees That Hold the System Up
+# Chapter 25 — Supervisors Deep Dive: Restart Trees That Hold the System Up
 
 A supervisor has exactly one job: start children, watch them, and restart
 them according to policy — forever, without holding state anyone needs. It
@@ -12,7 +12,7 @@ trees that survive production.
 > maps/tuples you configured in Erlang — Elixir just gives them first-class
 > syntax and generates them from `use GenServer`.
 
-## 24.1 A Supervisor Is Just a Process With One Loop
+## 25.1 A Supervisor Is Just a Process With One Loop
 
 Strip away the DSL and a supervisor is: a process with `trap_exit = true`,
 holding a list of child specs, running a receive loop over `{:EXIT, pid,
@@ -23,7 +23,7 @@ reason}` messages. When a linked child dies:
    death warrants a restart;
 3. if yes, run the child's `{m, f, args}` again — there is no magic state
    transfer, the new process starts from scratch;
-4. check the restart budget (24.4) — if the policy is being violated too
+4. check the restart budget (25.4) — if the policy is being violated too
    fast, give up and terminate yourself, escalating upward.
 
 That last step is what makes trees honest: a supervisor that cannot keep a
@@ -39,7 +39,7 @@ flowchart TD
     B -->|"no"| UP["supervisor terminates<br/>reason escalates to its parent"]
 ```
 
-## 24.2 The Child Spec, Dissected
+## 25.2 The Child Spec, Dissected
 
 Every supervised process is described by one map:
 
@@ -82,7 +82,7 @@ children = [
 > `{ChildId, MFA, RestartType, Shutdown, ChildType, Modules}` you passed to
 > `supervisor:start_child/2`. Same semantics; the map keys are just kinder.
 
-## 24.3 Strategies — Deciding Who Else Restarts
+## 25.3 Strategies — Deciding Who Else Restarts
 
 The strategy answers one question: **when this child restarts, who else
 does?**
@@ -115,14 +115,14 @@ worker talking to a stale cache). The dependency rule from the architecture
 chapters applies inside the tree: **if B's correctness depends on A's
 liveness, order them A→B and let the strategy say so**.
 
-## 24.4 Restart Intensity — the Budget That Prevents Storms
+## 25.4 Restart Intensity — the Budget That Prevents Storms
 
 Restarting forever is not resilience; a child that dies instantly after
 every start would burn a core spinning. The supervisor therefore budgets
 restarts: by default **3 restarts per 5 seconds** (`max_restarts`,
 `max_seconds`). Exceeding the budget — a *crash loop* — makes the
 supervisor terminate itself with reason `:shutdown`, escalating to its own
-parent (24.1).
+parent (25.1).
 
 ```elixir
 Supervisor.start_link(children,
@@ -142,7 +142,7 @@ escalation gives you exactly one.
 > names, same semantics — the budget counts *restarts*, and only deaths that
 > trigger restarts count toward it.
 
-## 24.5 Restart Policies — Deciding Whether This Death Matters
+## 25.5 Restart Policies — Deciding Whether This Death Matters
 
 The per-child `:restart` value classifies exits:
 
@@ -153,11 +153,11 @@ The per-child `:restart` value classifies exits:
 | `:temporary` | never | one-shot jobs; things that re-register themselves |
 
 `Task` children are `:temporary` by default — a finished task must not be
-resurrected. Note how this composes with exit reasons from Ch 22: a worker
+resurrected. Note how this composes with exit reasons from Ch 23: a worker
 that finishes cleanly returns → `:normal`; a worker killed mid-flight dies
 abnormally → restarted under `:transient`.
 
-## 24.6 Shutdown — Orderly Retreat
+## 25.6 Shutdown — Orderly Retreat
 
 When the tree stops (deploy, `System.stop/0`, supervisor giving up), the
 supervisor walks its children **in reverse start order** and terminates each
@@ -168,15 +168,15 @@ according to the child's `:shutdown` value:
 - `:infinity` — wait forever (correct for supervisors-as-children; abuse
   elsewhere hangs deploys).
 
-Two facts connect directly to Chapter 23's truth table:
+Two facts connect directly to Chapter 24's truth table:
 
 - The supervisor itself traps exits — that is literally how it receives
   child deaths as messages.
 - A **worker** only gets its graceful `terminate/2` during shutdown if the
   worker traps exits; otherwise the `:shutdown` signal kills it where it
-  stands. Resources needing cleanup set the flag themselves (23.6).
+  stands. Resources needing cleanup set the flag themselves (24.6).
 
-## 24.7 Wiring Real Trees
+## 25.7 Wiring Real Trees
 
 The application callback is just the root of the tree:
 
@@ -230,7 +230,7 @@ OTP 24+ adds one more tool for trees with "optional" parts: mark children
 cleanly when all significant children end — designed for session-style
 trees that have a natural lifetime.
 
-## 24.8 DynamicSupervisor — Children Born at Runtime
+## 25.8 DynamicSupervisor — Children Born at Runtime
 
 Static specs describe what exists at boot. Fleets — one process per session,
 per upload, per connection — need children started (and replaced) later:
@@ -295,7 +295,7 @@ Notes that matter:
 > edges sanded off — per-child specs instead of one frozen MFA, and no more
 > positional `start_child` argument lists.
 
-## 24.9 Watching Trees Fail — On Purpose
+## 25.9 Watching Trees Fail — On Purpose
 
 Production debugging starts with reading crash reports; they are already
 structured:
@@ -358,7 +358,7 @@ never killed is an untested component wearing a production name.
 2. `:rest_for_one` with the registry first in start order. Workers
    registered under names die with the registry, so they must be rebuilt
    after it; plain `:one_for_one` leaves them pointing at nothing. The
-   §24.7 example uses `:one_for_all`, which also works but needlessly
+   §25.7 example uses `:one_for_all`, which also works but needlessly
    restarts anything started *before* the registry too — prefer
    `:rest_for_one` and put the dependency first.
 3. No — `{:shutdown, term}` counts as clean, like `:shutdown` and
@@ -373,8 +373,8 @@ never killed is an untested component wearing a production name.
    supervisor kills it. Order is reverse start.
 </details>
 
-**Next:** [Chapter 25 — Pattern Matching Deep Dive](25-pattern-matching-deep-dive.md) —
-the last mechanics chapter. Ch 14 (High-Level Process Frameworks) packages
+**Next:** [Chapter 26 — Pattern Matching Deep Dive](26-pattern-matching-deep-dive.md) —
+the last mechanics chapter. Ch 15 (High-Level Process Frameworks) packages
 these primitives into libraries if you want that detour.
 
 *[Back to table of contents](../README.md)*

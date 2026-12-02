@@ -1,9 +1,9 @@
-# Chapter 20 — Bumblebee: Pre-trained Models
+# Chapter 21 — Bumblebee: Pre-trained Models
 
 Bumblebee runs Hugging Face models directly in Elixir — **zero Python, zero
 conversion**. Models download on first run (~6MB–2GB) and cache locally.
 
-## 20.1 Setup & Backend Rule
+## 21.1 Setup & Backend Rule
 
 ```elixir
 Mix.install([
@@ -15,14 +15,14 @@ Mix.install([
   {:req, "~> 0.7"}
 ])
 
-# EXLA, always — backend rule is canonical in Ch 18 §18.3+§18.6:
+# EXLA, always — backend rule is canonical in Ch 19 §19.3+§19.6:
 # Bumblebee / Nx.Serving → EXLA; plain Nx/defn on Apple Silicon may use EMLX.
 Nx.global_default_backend(EXLA.Backend)
 ```
 
 Use `global_default_backend/1` here, not `Nx.default_backend/1` — see
-Ch 18 §18.3 for the four scopes, §18.6 for the `batch_keys`/EMLX
-incompatibility, and §18.8 for the benchmark harness.
+Ch 19 §19.3 for the four scopes, §19.6 for the `batch_keys`/EMLX
+incompatibility, and §19.8 for the benchmark harness.
 
 What happens under the hood for every recipe below:
 
@@ -83,9 +83,9 @@ Two load options worth knowing before you hit VRAM limits:
 memory — usually the right move for a single-GPU box.
 
 What Bumblebee does not do: no text-to-speech, and no training (that is
-Ch 19/Axon). It is an inference library with a very wide model zoo.
+Ch 20/Axon). It is an inference library with a very wide model zoo.
 
-## 20.2 Text Classification (BERT)
+## 21.2 Text Classification (BERT)
 
 ```elixir
 {:ok, model_info} =
@@ -114,9 +114,9 @@ pass → softmax over the sentiment head. Treat scores as confidence, not
 truth: argmax decides, but route sub-threshold scores to human review —
 guard clauses for uncertainty. Lists batch naturally,
 `Nx.Serving.run(serving, [text1, text2])`; handy in notebooks, while traffic
-at scale belongs behind a supervised serving process (Ch 21).
+at scale belongs behind a supervised serving process (Ch 22).
 
-## 20.3 Zero-Shot Classification
+## 21.3 Zero-Shot Classification
 
 Classify into *arbitrary* labels without task-specific training (NLI-based:
 premise vs "This text is about {label}", entailment scoring):
@@ -138,7 +138,7 @@ rather than weights: revise the taxonomy by editing the list, no retraining.
 Expect softer score distributions than from fine-tuned classifiers —
 calibrate thresholds on your own texts before trusting absolute numbers.
 
-## 20.4 Text Generation (GPT-2)
+## 21.4 Text Generation (GPT-2)
 
 ```elixir
 {:ok, model_info} = Bumblebee.load_model({:hf, "openai-community/gpt2"})
@@ -192,7 +192,7 @@ why streaming (next) usually matters more than decoding refinements.
 serving =
   Bumblebee.Text.generation(model_info, tokenizer, gen_config,
     stream: true,
-    # client: is EXLA's device selector (Ch 18 §18.3) — :cuda on a GPU box.
+    # client: is EXLA's device selector (Ch 19 §19.3) — :cuda on a GPU box.
     # Same knob as Nx.Defn.default_options(client: ...)
     defn_options: [compiler: EXLA, client: :host]
   )
@@ -217,9 +217,9 @@ Chunks carry cumulative text, so the client renders the latest chunk as-is —
 no assembly logic. Pipe deltas through PubSub: serving → broadcast →
 LiveView → browser, while the serving process keeps admitting other
 requests the whole time. Serving mechanics (`streaming/1`, `batched_run/2`,
-`batch_size`/`batch_timeout`, telemetry) are canonical in Ch 21 §21.2.
+`batch_size`/`batch_timeout`, telemetry) are canonical in Ch 22 §22.2.
 
-## 20.5 Vision: Image Classification & Embeddings
+## 21.5 Vision: Image Classification & Embeddings
 
 ```elixir
 # Classification with ViT (~86M params, ImageNet)
@@ -270,7 +270,7 @@ executables pin shapes — `compile: [batch_size: 1]` trades batching
 flexibility for steady single-request latency, the right trade until volume
 proves otherwise.
 
-## 20.6 NER and Question Answering
+## 21.6 NER and Question Answering
 
 ```elixir
 # Named Entity Recognition
@@ -307,7 +307,7 @@ Nx.Serving.run(serving, %{
 #=> %{results: [%{text: "the BEAM VM", score: 0.95, start: 11, end: 20}]}
 ```
 
-## 20.7 Text Embeddings for Semantic Search
+## 21.7 Text Embeddings for Semantic Search
 
 ```elixir
 {:ok, model_info} =
@@ -366,7 +366,7 @@ documents; graduate to pgvector/HNSW only when measurement says so.
 Calibrate "similar" thresholds per model and corpus — 0.3+ often relates for
 MiniLM-class encoders, but trust your data over folklore.
 
-## 20.8 Stable Diffusion (GPU Recommended)
+## 21.8 Stable Diffusion (GPU Recommended)
 
 Multi-component load; bfloat16 halves memory (~4GB VRAM for SD 1.5):
 
@@ -415,7 +415,7 @@ the unconditional branch steers composition. Keep `num_images_per_prompt`
 consistent with `compile: [batch_size: ...]`, or shape specialization will
 recompile per mismatch.
 
-## 20.9 Model Selection Cheat Sheet
+## 21.9 Model Selection Cheat Sheet
 
 | Task | Model | Size |
 |------|-------|------|
@@ -442,7 +442,7 @@ paths want distilled checkpoints (DistilBERT, MiniLM); offline
 quality-maximal jobs can afford bart-large. Read each model card's license
 before shipping.
 
-## 20.10 Speech-to-Text With Whisper
+## 21.10 Speech-to-Text With Whisper
 
 Same triple, audio edition: the featurizer turns PCM samples into log-mel
 spectrograms; the decoder emits text tokens autoregressively.
@@ -492,7 +492,7 @@ Practice notes:
 - [Hugging Face Hub](https://huggingface.co/models) — filter by `bumblebee`
   library tag; model cards list required featurizer/tokenizer companions
 - Exercise idea: build a tiny semantic search over your own notes using
-  §20.7's embedding serving plus a brute-force dot-product ranking — then
+  §21.7's embedding serving plus a brute-force dot-product ranking — then
   swap in pgvector once it works
 - Practice Labs: [Lab 6 — Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) and [Lab 5 — Character-Level LSTM](../part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) — new E5/cross-encoder/NER and generation
   examples
@@ -512,4 +512,4 @@ Practice notes:
    `module: Bumblebee.Vision.ClipVision` to select the encoder.
 </details>
 
-**Next:** [Chapter 21 — Production Inference: Nx.Serving](21-production-inference-nx-serving.md)
+**Next:** [Chapter 22 — Production Inference: Nx.Serving](22-production-inference-nx-serving.md)

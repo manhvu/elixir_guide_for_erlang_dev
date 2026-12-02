@@ -1,6 +1,6 @@
-# Chapter 12 — Ash: Declarative Domain Modeling
+# Chapter 13 — Ash: Declarative Domain Modeling
 
-Ecto (Ch 11) gives you explicit building blocks: you write schemas, changesets,
+Ecto (Ch 12) gives you explicit building blocks: you write schemas, changesets,
 context functions, and authorization by hand. **Ash raises the abstraction one
 level**: you *declare* what your resources are and what actions exist on them;
 the interfaces, validations, authorization, and even API layers are generated
@@ -10,7 +10,7 @@ For an Erlang developer this is a familiar trade in new clothes — like moving
 from hand-rolled `gen_server` boilerplate to `use GenServer`, but applied to
 your entire domain model.
 
-## 12.1 Declarative vs Imperative: Seeing the Difference
+## 13.1 Declarative vs Imperative: Seeing the Difference
 
 The same "register a user" feature, written twice:
 
@@ -44,7 +44,7 @@ end
 defmodule MyApp.Accounts.User do
   use Ash.Resource,
     domain: MyApp.Accounts,
-    data_layer: Ash.DataLayer.Ets   # storage is ONE LINE of config (§12.4)
+    data_layer: Ash.DataLayer.Ets   # storage is ONE LINE of config (§13.4)
 
   attributes do
     uuid_primary_key :id
@@ -108,13 +108,13 @@ The payoff compounds with scale: every additional resource reuses the
 machinery; every cross-cutting concern (auth, audit, pagination) is written
 once in the framework instead of once-per-resource in your contexts.
 
-> **Naming note:** this chapter reuses `MyApp.Accounts` from Ch 11, where it
+> **Naming note:** this chapter reuses `MyApp.Accounts` from Ch 12, where it
 > was a hand-written Ecto context. It is a *different design*, not an
 > evolution of the same module. Pick one per app — Ash domains and Ecto
-> contexts are alternatives, not layers to stack. (Ch 12 §12.7 covers the
+> contexts are alternatives, not layers to stack. (Ch 13 §13.7 covers the
 > legitimate hybrid: Ash for the core domain, raw Ecto queries for analytics.)
 
-## 12.2 Anatomy of a Resource
+## 13.2 Anatomy of a Resource
 
 Every Ash resource is built from four declaration blocks. Learn these four
 and you can read any Ash application:
@@ -243,7 +243,7 @@ case MyApp.Accounts.User.register("Ada", "nope") do
     #=> ["attribute email is invalid"]  (rendered human messages)
 
   {:error, %Ash.Error.Forbidden{}} ->
-    raise "policy denied — see §12.5"
+    raise "policy denied — see §13.5"
 end
 ```
 
@@ -273,7 +273,7 @@ end
 Calculations are expressions the data layer executes — loaded on demand via
 `Ash.load!(post, :comment_count)`, never implicit queries.
 
-Loading is explicit, like Ecto preloads (Ch 11 §11.5), but declarative:
+Loading is explicit, like Ecto preloads (Ch 12 §12.5), but declarative:
 
 ```elixir
 require Ash.Query
@@ -284,7 +284,7 @@ require Ash.Query
   |> Ash.read!(domain: MyApp.Blog)
 ```
 
-## 12.3 Domains: Grouping Resources Behind One Interface
+## 13.3 Domains: Grouping Resources Behind One Interface
 
 Resources register themselves with a **domain** module — the boundary other
 code talks to:
@@ -316,13 +316,13 @@ User
 |> Ash.create!(domain: MyApp.Accounts)
 ```
 
-This is Ash's answer to Phoenix's context convention (Ch 11 §11.7): one
+This is Ash's answer to Phoenix's context convention (Ch 12 §12.7): one
 explicit door per bounded context — except the door is *generated*, so it
 can't drift out of sync with what resources actually support. Note the
 module the functions land on: the **resource**, since `code_interface` is a
 resource-level block.
 
-## 12.4 Data Layers: Swap Storage Without Rewriting the Domain
+## 13.4 Data Layers: Swap Storage Without Rewriting the Domain
 
 The headline feature for Erlang developers. The resource above declared
 `data_layer: Ash.DataLayer.Ets`. Every declaration-driven behavior works
@@ -377,7 +377,7 @@ Your actions, validations, policies, and code interfaces transfer untouched —
 the domain logic never knew where rows lived, much like code that only ever
 talked to your `mnesia` wrapper module.
 
-## 12.5 Policies: Authorization as Declarations
+## 13.5 Policies: Authorization as Declarations
 
 Authorization lives *on the resource*, enforced on every action path —
 whether the caller came from HTTP, LiveView, or a background job:
@@ -445,21 +445,21 @@ yes/no about the request itself (is there an actor?). *Filter checks* like
 authorization becomes query planning, so a forbidden row simply never loads.
 That property is what hand-written controller checks never gave you.
 
-## 12.6 The Ash Ecosystem
+## 13.6 The Ash Ecosystem
 
 `ash_phoenix` (LiveView forms), `ash_authentication` (sign-in/OAuth as
 resources), `ash_postgres` (production layer + migrations),
 `ash_json_api` / `ash_graphql` (endpoints from declarations). Full guide:
 hexdocs `ash`.
 
-## 12.7 Choosing: Ash vs Ecto + Contexts
+## 13.7 Choosing: Ash vs Ecto + Contexts
 
 Honest framing: **Ash uses Ecto under the hood** (types, casting). This is
 not either/or — it's how much you want generated for you.
 
 ```mermaid
 flowchart TD
-    Q{"Is your domain mostly<br/>CRUD over relational data<br/>with light validation?"} -->|yes| ECTO["Ecto + hand-written contexts<br/>(Ch 11)<br/>less framework, full control"]
+    Q{"Is your domain mostly<br/>CRUD over relational data<br/>with light validation?"} -->|yes| ECTO["Ecto + hand-written contexts<br/>(Ch 12)<br/>less framework, full control"]
     Q -->|"no — many resources,<br/>shared auth/policies,<br/>API surface needed"| MORE{"Do multiple entry points<br/>(web, GraphQL, jobs)<br/>touch the same rules?"} 
     MORE -->|"yes"| ASH["Ash — declare once,<br/>enforce everywhere"]
     MORE -->|"no"| ECTO2["Either works;<br/>Ash still saves boilerplate<br/>as resource count grows"]
@@ -494,9 +494,9 @@ The reverse test: if you catch yourself writing the *same* context function
 shapes, authorization plumbing, and serialization glue for the fifth time,
 that repetition is exactly what Ash prices in.
 
-## 12.8 Testing Ash Resources: Fast by Construction
+## 13.8 Testing Ash Resources: Fast by Construction
 
-The ETS data layer turns the Ch 11 sandbox story inside out: no connection,
+The ETS data layer turns the Ch 12 sandbox story inside out: no connection,
 no transactions to roll back — start a fresh domain per test and its tables
 are brand new:
 
@@ -549,7 +549,7 @@ Two features worth knowing exist before you need them: **`identities`**
 - [`AshAuthentication`](https://hexdocs.pm/ash_authentication/) — full auth
   stack walkthrough
 - [AshAuthentication deep dive](https://hexdocs.pm/ash_authentication/get-started.html)
-- Exercise idea: rebuild Ch 11's `Accounts` context as an Ash resource with
+- Exercise idea: rebuild Ch 12's `Accounts` context as an Ash resource with
   ETS first, then flip to SQLite/Postgres — count the lines that changed
 
 ## Checkpoint
@@ -575,4 +575,4 @@ Two features worth knowing exist before you need them: **`identities`**
    convenience.
 </details>
 
-**Next:** [Chapter 13 — Data, Jobs & Pipelines](13-data-jobs-and-pipelines.md)
+**Next:** [Chapter 14 — Data, Jobs & Pipelines](14-data-jobs-and-pipelines.md)

@@ -1,11 +1,11 @@
-# Chapter 29 — Architecture Philosophy: BEAM Orchestrates
+# Chapter 30 — Architecture Philosophy: BEAM Orchestrates
 
 The value of the Elixir ecosystem is not any single library. It is the
 architecture created by composing them — a pattern an Erlang developer
 already knows by heart: `gen_server` calling into a Port or NIF, generalized
 to every domain.
 
-## 29.1 The Three-Layer Picture
+## 30.1 The Three-Layer Picture
 
 ```mermaid
 flowchart TD
@@ -41,12 +41,12 @@ The chain, concretely (read bottom-up — incidents start at the bottom):
 | Process | GenServer, LiveView, Nx.Serving | crash contained; restarted |
 | Supervisor | `Supervisor`, restart intensity | last resort — escalates upward |
 
-## 29.2 Why Now?
+## 30.2 Why Now?
 
 - **Phoenix/LiveView** made BEAM ideas product-facing for the web.
 - **Nx/Axon/Bumblebee** opened ML without leaving the runtime.
 - **Nerves/AtomVM** pushed it onto devices.
-- **Gradual typing (Ch 07)** is landing without breaking the ecosystem.
+- **Gradual typing (Ch 08)** is landing without breaking the ecosystem.
 
 The valuable career skill is not "I know Elixir." It is:
 
@@ -54,8 +54,8 @@ The valuable career skill is not "I know Elixir." It is:
 > modern application domains."**
 
 Deployment, clustering, observability, and rollback are the same operational
-playbook you already know — see Ch 09 (releases + `runtime.exs`), Ch 10 §10.6
-/ Ch 27 §27.5 (Telemetry), and Ch 30's rollback-per-phase table. Nothing here
+playbook you already know — see Ch 10 (releases + `runtime.exs`), Ch 11 §11.6
+/ Ch 28 §28.5 (Telemetry), and Ch 31's rollback-per-phase table. Nothing here
 is Elixir-specific; that is the point.
 
 ## Explore More
@@ -80,4 +80,4 @@ is Elixir-specific; that is the point.
    supervisor; each boundary defines a failure contract.
 </details>
 
-**Next:** [Chapter 30 — The Migration Roadmap](30-migration-roadmap.md)
+**Next:** [Chapter 31 — The Migration Roadmap](31-migration-roadmap.md)

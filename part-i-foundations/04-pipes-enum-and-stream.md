@@ -407,7 +407,7 @@ Two behaviors surprise people who meet `Stream` after `Enum`:
 1. **Laziness is not concurrency.** A stream is a single-process,
    single-pass pull machine — elements flow one at a time, in order, in
    the consuming process. Parallelizing work per element is a different
-   tool: `Task.async_stream/3` (Ch 05) or GenStage/Broadway (Ch 13).
+   tool: `Task.async_stream/3` (Ch 06) or GenStage/Broadway (Ch 14).
 2. **Re-enumeration re-runs the work.** A composed stream is a recipe,
    not a cache. This one bites hardest because `Stream` looks like a
    collection, so you expect `Enum.to_list(s)` twice to mean the same
@@ -473,7 +473,7 @@ it. Work you hoped was skipped has already run.
 This is the right mental model, and it generalizes: **lazy ≠ "no work
 happened."** It means "no work happens *past the point you stopped pulling*."
 Anything a stream function does as a side effect before its `emit` point has
-already happened. Bounded fan-out (§28.4) is the pattern that gets you a real
+already happened. Bounded fan-out (§29.4) is the pattern that gets you a real
 bound.
 
 ## 4.4 Choosing Between Them
@@ -532,9 +532,9 @@ where per-element closures would cost more than they save.
 You will meet `Stream` again in this book:
 
 - **Nx batching**: `Nx.to_batched(tensor, size)` returns a lazy stream of
-  batches (Ch 19).
-- **LLM streaming**: token chunks arrive as a `Stream.resource` (Ch 28).
-- **Broadway/GenStage**: dataflow pipelines are stream-shaped (Ch 13).
+  batches (Ch 20).
+- **LLM streaming**: token chunks arrive as a `Stream.resource` (Ch 29).
+- **Broadway/GenStage**: dataflow pipelines are stream-shaped (Ch 14).
 
 ## Explore More
 

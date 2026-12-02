@@ -8,12 +8,12 @@ invariant instead of re-walking the chapters.
 
 | Lab | Title | Livebook | Pairs With | Invariant it teaches |
 |-----|-------|----------|------------|-----------------------|
-| [LAB 1](livebooks/LAB1_nx_tilt_optimizer.livemd) | Nx Optimization: Tilting Solar Panels | `LAB1_nx_tilt_optimizer.livemd` | Ch 17, 18 | `defn` + autodiff: you supply the forward definition, `grad/2` supplies the derivative |
-| [LAB 2](livebooks/LAB2_scholar_iris.livemd) | Classical ML with Scholar | `LAB2_scholar_iris.livemd` | Ch 17, 13 | when *not* to reach for Axon — a tabular model is `Scholar.Linear`, not a neural net |
-| [LAB 3](livebooks/LAB3_axon_spiral.livemd) | Axon: Untangling the Two Spirals | `LAB3_axon_spiral.livemd` | Ch 19 | the loop is a reduction over a stream; `run/4` returns an `%Axon.ModelState{}` |
-| [LAB 4](livebooks/LAB4_cnn_fashion_mnist.livemd) | CNN on Fashion-MNIST | `LAB4_cnn_fashion_mnist.livemd` | Ch 19, 21 | shape arithmetic is the design work — you can read the table fluently |
-| [LAB 5](livebooks/LAB5_char_lstm.livemd) | Character-Level LSTM | `LAB5_char_lstm.livemd` | Ch 19, 20 | batching and dtype discipline: one short batch means a recompile |
-| [LAB 6](livebooks/LAB6_bumblebee_semantic_search.livemd) | Bumblebee Semantic Search | `LAB6_bumblebee_semantic_search.livemd` | Ch 20, 28 | rank fusion beats score fusion; retrieval quality is decided by chunking |
+| [LAB 1](livebooks/LAB1_nx_tilt_optimizer.livemd) | Nx Optimization: Tilting Solar Panels | `LAB1_nx_tilt_optimizer.livemd` | Ch 18, 19 | `defn` + autodiff: you supply the forward definition, `grad/2` supplies the derivative |
+| [LAB 2](livebooks/LAB2_scholar_iris.livemd) | Classical ML with Scholar | `LAB2_scholar_iris.livemd` | Ch 18, 14 | when *not* to reach for Axon — a tabular model is `Scholar.Linear`, not a neural net |
+| [LAB 3](livebooks/LAB3_axon_spiral.livemd) | Axon: Untangling the Two Spirals | `LAB3_axon_spiral.livemd` | Ch 20 | the loop is a reduction over a stream; `run/4` returns an `%Axon.ModelState{}` |
+| [LAB 4](livebooks/LAB4_cnn_fashion_mnist.livemd) | CNN on Fashion-MNIST | `LAB4_cnn_fashion_mnist.livemd` | Ch 20, 22 | shape arithmetic is the design work — you can read the table fluently |
+| [LAB 5](livebooks/LAB5_char_lstm.livemd) | Character-Level LSTM | `LAB5_char_lstm.livemd` | Ch 20, 21 | batching and dtype discipline: one short batch means a recompile |
+| [LAB 6](livebooks/LAB6_bumblebee_semantic_search.livemd) | Bumblebee Semantic Search | `LAB6_bumblebee_semantic_search.livemd` | Ch 21, 29 | rank fusion beats score fusion; retrieval quality is decided by chunking |
 
 Open Livebook from the repository root and each `LAB*.livemd` runs top to
 bottom. The runnable files are bundled in this directory's
@@ -63,4 +63,4 @@ Every lab prints timings. On a laptop CPU those numbers are honest for CPU
 and meaningless for GPU — do not quote a CPU figure as an accelerator
 result. The measurement discipline (pin shapes, warm up, compare backends
 on equal footing) is the transferable part; the absolute numbers are not.
-Ch 18 §18.8 explains what makes a backend comparison fair.
+Ch 19 §19.8 explains what makes a backend comparison fair.

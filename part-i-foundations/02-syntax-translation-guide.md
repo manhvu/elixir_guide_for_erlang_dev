@@ -79,7 +79,7 @@ defmodule Config do
 end                             # time guards elaborate, @ttl IS 60
 ```
 
-Two power tools ride the same mechanism: `accumulate: true` (collects repeats — Ch06 §6.4 builds one) and `persist: true` (writes into `.beam` metadata). `@moduledoc`/`@doc` are separate — they feed Ch03's ExDoc flow.
+Two power tools ride the same mechanism: `accumulate: true` (collects repeats — Ch07 §7.4 builds one) and `persist: true` (writes into `.beam` metadata). `@moduledoc`/`@doc` are separate — they feed Ch03's ExDoc flow.
 
 ## 2.2 Modules, Imports, Constants
 
@@ -300,7 +300,7 @@ Restriction: `&` captures functions only, never macros (`Integer.is_even/1` is a
 
 ### Captured Functions with Bound Args
 
-Four ideas share that phrase — table for lookup, Ch25 for the full rule set:
+Four ideas share that phrase — table for lookup, Ch26 for the full rule set:
 
 | Concept | Example | What's captured/bound? |
 |---------|---------|------------------------|
@@ -360,7 +360,7 @@ same symbols; map `=:=`/`=/=` (exact) → `===`/`!==`.
 
 ### Pinning: Everywhere a Pattern Appears
 
-`^var` matches against an existing binding in any pattern position (`case`, `receive`, `fn`). No pinning in `def` heads — no enclosing scope. Full rules: Ch25.
+`^var` matches against an existing binding in any pattern position (`case`, `receive`, `fn`). No pinning in `def` heads — no enclosing scope. Full rules: Ch26.
 
 ### Sigils — Literals With a Twist
 
@@ -499,7 +499,7 @@ Translation table for the parts you will actually type:
 | `Rest/bitstring` | `Rest::bitstring` | `binary` = byte-aligned, `bitstring` = not |
 | `<<X:3, _:5>> = Bin` | `<<x::size(3), _::size(5)>> = bin` | `size()` replaces `N` |
 
-Two Elixir-specific hazards, covered in depth in Ch25: pin sizes (`<<x::size(^n)>>` in patterns) and `binary` vs `bitstring` alignment.
+Two Elixir-specific hazards, covered in depth in Ch26: pin sizes (`<<x::size(^n)>>` in patterns) and `binary` vs `bitstring` alignment.
 
 Slicing has the same shape on both sides: `binary_part(Bin, Pos, Len)` →
 `binary_part/3` unchanged, or `binary_slice(Bin, Pos, Len)`, or pattern-matched
@@ -529,19 +529,19 @@ iex> case result do
 ...> end
 ```
 
-Full rule set: Ch25 (pin/rebind); #1 reflex to unlearn: Ch30 pitfall table.
+Full rule set: Ch26 (pin/rebind); #1 reflex to unlearn: Ch31 pitfall table.
 
 **6. Keyword lists vs maps.** Keyword lists allow duplicates/ordering (`[a: 1, a: 2]`); maps need uniqueness/pattern matching. Options args (`def f(opts \\ [])`) are keyword lists by convention.
 
 **7. `/` returns floats; `div`/`rem` for integers** (§2.4).
 
-**8. Structural comparison everywhere.** `<`/`>` compare raw terms via BEAM term order (see Ch22) — use `Date.compare/2`, `Enum.sort(dates, Date)` for domain ordering.
+**8. Structural comparison everywhere.** `<`/`>` compare raw terms via BEAM term order (see Ch23) — use `Date.compare/2`, `Enum.sort(dates, Date)` for domain ordering.
 
 **9. Charlist or binary? Decide at the API boundary.** Default to binaries (`<>`, `String`); use `~c"..."`/`to_charlist/1` only where OTP demands charlists, then convert.
 
 ### Kernel Is the Default Environment
 
-Everything above lives in `Kernel` (auto-imported). Exclude via `import Kernel, except: [if: 2]`; `Kernel.SpecialForms` can never be excluded. Type/system/protocol/process modules build outward — process group covered in Ch22-24.
+Everything above lives in `Kernel` (auto-imported). Exclude via `import Kernel, except: [if: 2]`; `Kernel.SpecialForms` can never be excluded. Type/system/protocol/process modules build outward — process group covered in Ch23-25.
 
 ## 2.8 A Complete Translation, End to End
 

@@ -2,7 +2,7 @@
 
 Mix is to Elixir what rebar3 is to Erlang — plus package management (Hex),
 documentation (ExDoc), formatting, and releases, all built in. This chapter
-gets you productive in one sitting; Chapter 09 goes deep on releases and
+gets you productive in one sitting; Chapter 10 goes deep on releases and
 running OTP apps.
 
 > **From Erlang you know:** the rebar3 → Mix mapping is nearly one-to-one, and
@@ -97,7 +97,7 @@ Two observations for an Erlang reader. First, same keys and semantics as the
 `mix.exs` declared it. Second, `applications` is *computed*: it lists `elixir`
 because every Elixir app depends on it, plus whatever `extra_applications` and
 your deps contribute. There is no `src/` directory, and no `.app.src` to keep
-in sync. Ch 08 §8.1 walks the rest of the build tree.
+in sync. Ch 09 §9.1 walks the rest of the build tree.
 
 That generates exactly this supervision tree:
 
@@ -150,15 +150,15 @@ The mapping to rebar3 concepts is direct: `project/0` ≈ build config,
 
 rebar3 profiles → Mix environments plus `only:` / `runtime:` dependency
 options. The full mechanics — per-env `_build`, `MIX_ENV` selection,
-per-env config loading — are canonical in Ch 09 §9.2:
+per-env config loading — are canonical in Ch 10 §10.2:
 
-| rebar3 | Mix (see Ch 09 §9.2) | Notes |
+| rebar3 | Mix (see Ch 10 §10.2) | Notes |
 |--------|----------------------|-------|
 | `rebar3 as prod release` | `MIX_ENV=prod mix release` | env-scoped `_build` subdir |
 | profile-gated dep | `only: [:dev, :test]` | never compiled into prod |
 | — (no analogue needed) | `runtime: false` | compiled, but not started |
 
-See Ch 09 §9.2 for the `deps` examples and `MIX_ENV` mechanics.
+See Ch 10 §10.2 for the `deps` examples and `MIX_ENV` mechanics.
 
 ### Daily loop
 
@@ -269,15 +269,15 @@ for `Process.send_after/3` and GenServer timeouts.
 rebar3 plugins mostly glued command sequences together. Mix covers both
 halves natively — **aliases** (named task pipelines in `mix.exs`) and
 **custom tasks** (modules under `lib/mix/tasks/` descending from
-`Mix.Task`). Both are canonical in Ch 09 §9.3:
+`Mix.Task`). Both are canonical in Ch 10 §10.3:
 
-| rebar3 | Mix (see Ch 09 §9.3) |
+| rebar3 | Mix (see Ch 10 §10.3) |
 |--------|----------------------|
 | provider hooks | `aliases: [setup: ["deps.get", "compile"]]` |
 | plugins | `Mix.Tasks.Hello.Greet` in `lib/mix/tasks/hello.greet.ex` |
 
 For example, `mix check` runs a `["format --check-formatted", "test", "credo"]`
-gate, and `mix hello.greet ada` runs the `Hello.Greet` task — see Ch 09 §9.3
+gate, and `mix hello.greet ada` runs the `Hello.Greet` task — see Ch 10 §10.3
 for the full listings. That is the entire plugin mechanism.
 
 ## 3.3 Tests: ExUnit vs EUnit/Common Test
@@ -302,7 +302,7 @@ Reading guide:
   failures print both sides. This makes most tests one line.
 - `async: true` runs suites concurrently on separate processes — safe by
   default because processes are isolated. (Shared resources — DBs, ports —
-  need sandboxing; Ch 11 shows Ecto's approach.)
+  need sandboxing; Ch 12 shows Ecto's approach.)
 - Setup/teardown via `setup` blocks instead of `init/end_per_testcase`.
 - Property testing: [StreamData](https://hexdocs.pm/stream_data/) fills the
   QuickCheck niche.
@@ -341,14 +341,14 @@ Two more that close loops Chapter 01 opened:
   | rebar3 | Mix |
   |--------|-----|
   | `rebar3 xref` | `mix xref graph --format dot` / `mix xref callers\|callees` |
-  | `rebar3 dialyzer` | `mix dialyzer` (via `dialyxir`), plus Elixir's own gradual types (Ch 07) |
+  | `rebar3 dialyzer` | `mix dialyzer` (via `dialyxir`), plus Elixir's own gradual types (Ch 08) |
   | `rebar3 eunit` | `mix test` |
   | `rebar3 ct` | `mix test` + `start_supervised!/1` (Common Test's process scenarios) |
 
 ## 3.4 Releases
 
-Releases are canonical in Ch 09. In one line: `mix release` produces a
-self-contained OTP release (see Ch 09 §9.5–§9.6 for the assembled tree,
+Releases are canonical in Ch 10. In one line: `mix release` produces a
+self-contained OTP release (see Ch 10 §10.5–§10.6 for the assembled tree,
 `bin/app` commands, `config/runtime.exs`, and hot upgrades).
 
 ## 3.5 Calling Erlang from Elixir (and vice versa)
@@ -438,7 +438,7 @@ set and can be released individually or as one combined release.
   — the release-handling and application-controller rules that
   `application.ex` implements for you
 - Exercise idea: recreate your favorite rebar3 plugin's functionality as a
-  custom Mix task (§9.3 of Ch 09 shows how)
+  custom Mix task (§10.3 of Ch 10 shows how)
 
 ## Checkpoint
 

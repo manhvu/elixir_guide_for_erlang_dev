@@ -1,11 +1,11 @@
-# Chapter 21 — Production Inference: Nx.Serving
+# Chapter 22 — Production Inference: Nx.Serving
 
 `Nx.Serving` provides batched, concurrent inference — and it is a plain OTP
 process tree, so everything you know about supervision applies. This chapter
 covers the API, then assembles a complete production blueprint — an MNIST
 serving Phoenix app — module by module.
 
-## 21.1 Why Batching Matters
+## 22.1 Why Batching Matters
 
 ```mermaid
 flowchart TD
@@ -33,11 +33,11 @@ batch holds 1 or 32 items (true until the accelerator saturates):
 batches fill instantly and the timeout never binds; idle systems pay the
 full window per request. Practical calibration — timeout at a fraction of
 your latency budget, size near observed concurrency, raise size only while
-telemetry (§21.2) shows batches filling early. And batching is not always
+telemetry (§22.2) shows batches filling early. And batching is not always
 a win: rare, latency-bound calls (a nightly cron job) gain nothing from
 waiting for company.
 
-## 21.2 The API
+## 22.2 The API
 
 Wrap any function as a serving:
 
@@ -93,7 +93,7 @@ The stream is consumed **in the calling process** — nothing polls in the
 background. If you hand it to a `Task` and drop the reply, nothing renders
 the output.
 
-Built for token-by-token LLM output (Ch 20's `stream: true`) and any
+Built for token-by-token LLM output (Ch 21's `stream: true`) and any
 generation long enough that partial results keep callers alive.
 
 | Option | Meaning |
@@ -125,7 +125,7 @@ case Task.yield(task, 2_000) || Task.shutdown(task, :brutal_kill) do
 end
 ```
 
-A semaphore in front of the serving (Ch 26's pattern) bounds the in-flight
+A semaphore in front of the serving (Ch 27's pattern) bounds the in-flight
 count; the caller-side timeout above plus a 503 is the honest alternative.
 Pick one deliberately — the queue depth is not a policy.
 
@@ -160,17 +160,17 @@ real fleets:
   `Nx.Serving.batched_run/3` can route to whichever node in the cluster
   holds the serving — every node must run the same Nx version.
 - Scale horizontally behind a load balancer: one serving per node, sticky
-  or hash-routed, with weights pinned per node (Ch 09 §9.6 covers rolling
+  or hash-routed, with weights pinned per node (Ch 10 §10.6 covers rolling
   weights out).
 
-## 21.3 Case Study: A Production MNIST Serving App
+## 22.3 Case Study: A Production MNIST Serving App
 
 The blueprint: a Phoenix app that trains an Axon MLP (model + training are
-canonical in Ch 19 — not repeated here), persists weights, and serves
+canonical in Ch 20 — not repeated here), persists weights, and serves
 predictions through a supervised `Nx.Serving`. Serving API details
 (`run` vs `batched_run`, `batch_size`/`batch_timeout`, streaming,
 telemetry native units, `backend_copy`, `Nx.Batch`) are canonical in
-§21.2 above.
+§22.2 above.
 
 ```bash
 mix phx.new mnist_phoenix --live
@@ -215,7 +215,7 @@ flowchart TD
 ### ServingManager: degrade on boot, validate at the boundary
 
 **`ML.ServingManager`** — GenServer owning the lifecycle (model definition
-and training stay canonical in Ch 19 — not re-taught here):
+and training stay canonical in Ch 20 — not re-taught here):
 
 ```elixir
 # config/runtime.exs — the backend is selected ONCE, for the whole node
@@ -225,7 +225,7 @@ config :nx, :default_backend, EXLA.Backend
 def init(_opts) do
   # NO Nx.default_backend/1 here. It is process-local: setting it in this
   # GenServer's init does NOT reach the Nx.Serving partition workers, which
-  # are separate processes doing the actual tensor work. Ch 18 §18.3 has the
+  # are separate processes doing the actual tensor work. Ch 19 §19.3 has the
   # four setters and their scopes.
   case load_model_and_start_serving() do
     {:ok, model, params} -> {:ok, %{model: model, params: params, serving_started: true}}
@@ -247,7 +247,7 @@ live without restarting the endpoint.
   `Nx.Batch.concatenate/1` — a `{784}` single image needs `Nx.new_axis/2`
   to `{1, 784}` or the model's first `Nx.dot` fails downstream.
 - **Batching knobs live next to the serving** (`batch_size`/`batch_timeout`
-  in §21.2) — size near observed concurrency, timeout at a fraction of
+  in §22.2) — size near observed concurrency, timeout at a fraction of
   the latency budget.
 - **Observability:** attach to `[:nx, :serving, :execute, :stop]` (plus
   `:preprocessing`/`:postprocessing`) once at boot; convert
@@ -266,29 +266,29 @@ live without restarting the endpoint.
 1. **Model lifecycle is a process**: load-on-boot, health via `:status`,
    hot retrain via messages.
 2. **Params are immutable data**: copy to BinaryBackend once (`Nx.backend_copy/2`
-   recurses via `Nx.Container`); capture in the JIT closure (§21.2).
+   recurses via `Nx.Container`); capture in the JIT closure (§22.2).
 3. **Persistence is explicit**: serialize tensors with type+shape so loads
-   are backend-agnostic (Ch 19 §19.7).
+   are backend-agnostic (Ch 20 §20.7).
 4. **Degrade gracefully**: missing model file ≠ crashed app.
 5. **Backend in one place**: `config/runtime.exs`, or
    `Nx.global_default_backend/1` for notebooks — never a GenServer `init`
-   (Ch 18 §18.3).
+   (Ch 19 §19.3).
 
-## 21.4 A Reviewer's Checklist for Inference Services
+## 22.4 A Reviewer's Checklist for Inference Services
 
 Before shipping any `Nx.Serving`-based service, walk this list — each row
 maps back to material above:
 
 | Concern | Question | Reference |
 |---------|----------|-----------|
-| Supervision | Serving a supervised child with sane shutdown? | §21.2 |
-| Degradation | Missing/corrupt model file degrades, not crashes? | §21.3 |
-| Shapes | Input validated at the boundary (rank, dtype, size)? | §21.3 |
-| Batching | Size/timeout match measured traffic, not guesses? | §21.1 |
-| Observability | batch_size/latency telemetry attached? | §21.3 |
-| Warmup | Readiness gating absorbs first-call compilation? | §21.3 |
-| Artifacts | Weights versioned and pinned beside the release? | §21.3 |
-| Backend | Platform selection centralized and reviewable? | Ch 18 |
+| Supervision | Serving a supervised child with sane shutdown? | §22.2 |
+| Degradation | Missing/corrupt model file degrades, not crashes? | §22.3 |
+| Shapes | Input validated at the boundary (rank, dtype, size)? | §22.3 |
+| Batching | Size/timeout match measured traffic, not guesses? | §22.1 |
+| Observability | batch_size/latency telemetry attached? | §22.3 |
+| Warmup | Readiness gating absorbs first-call compilation? | §22.3 |
+| Artifacts | Weights versioned and pinned beside the release? | §22.3 |
+| Backend | Platform selection centralized and reviewable? | Ch 19 |
 
 The meta-point for Erlang practitioners: none of this is novel machinery.
 It is `gen_server` etiquette, supervisor hygiene, and telemetry discipline —
@@ -301,7 +301,7 @@ an API, production AI stops feeling special.
   servings, process options, and the full telemetry event list
 - [`Nx.Batch`](https://hexdocs.pm/nx/Nx.Batch.html) — concatenate vs pad,
   per-batch compilation keys
-- Build the §21.3 blueprint yourself, then break one piece on purpose
+- Build the §22.3 blueprint yourself, then break one piece on purpose
   (delete a model file) to watch graceful degradation work
 - [Telemetry guide](https://hexdocs.pm/telemetry/) — wire
   `[:nx, :serving, :execute, :stop]` into a LiveDashboard chart
@@ -325,8 +325,8 @@ an API, production AI stops feeling special.
    supervision children (or ServingManager), call `batched_run(OtherName, ...)`.
 </details>
 
-**Next:** [Chapter 28 — LLM Integration & Agents](../part-vi-practice/28-llm-integration-and-agents.md)
-— skipping Part V (Ch 22–27) because the AI track goes straight to agents.
+**Next:** [Chapter 29 — LLM Integration & Agents](../part-vi-practice/29-llm-integration-and-agents.md)
+— skipping Part V (Ch 23–28) because the AI track goes straight to agents.
 If you want the OTP mechanics under the hood before that, detour to
-[Chapter 22 — Processes](../part-v-under-the-hood/22-processes-deep-dive.md)
-through [Chapter 27 — Debugging & Tracing](../part-v-under-the-hood/27-debugging-and-tracing.md).
+[Chapter 23 — Processes](../part-v-under-the-hood/23-processes-deep-dive.md)
+through [Chapter 28 — Debugging & Tracing](../part-v-under-the-hood/28-debugging-and-tracing.md).

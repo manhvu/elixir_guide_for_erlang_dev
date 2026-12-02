@@ -1,11 +1,11 @@
-# Chapter 15 — Livebook
+# Chapter 16 — Livebook
 
 Livebook is the Jupyter-like environment for Elixir — notebooks + docs +
 executable code + data + ML, all backed by a live BEAM runtime. For an Erlang
 developer it doubles as something more interesting: a remote control for
 running production nodes.
 
-## 15.1 Setup
+## 16.1 Setup
 
 ```bash
 # macOS
@@ -21,7 +21,7 @@ New notebooks start blank; open any existing `.livemd` via "Open" → file,
 or "Open from URL" with a raw GitHub link — many ecosystem projects ship
 notebooks you can load straight from their repositories this way.
 
-## 15.2 Basics in Two Minutes
+## 16.2 Basics in Two Minutes
 
 1. **Cells** — markdown cells and Elixir cells. Evaluate with ▶ or
    `Shift+Enter`.
@@ -65,7 +65,7 @@ Nothing is hidden: the result is ordinary code you edit afterward. They
 double as teaching devices: the fastest way to learn the idiomatic
 incantation for a library you haven't memorized yet.
 
-## 15.3 Four Modes in One Tool
+## 16.3 Four Modes in One Tool
 
 ```mermaid
 flowchart TD
@@ -84,7 +84,7 @@ flowchart TD
   into Mix projects.
 - **Operate** — connect to running BEAM systems and inspect them live.
 
-## 15.4 Kino: Rich Outputs
+## 16.4 Kino: Rich Outputs
 
 ```elixir
 # Tables
@@ -127,7 +127,7 @@ Vl.new(width: 400, height: 300)
 |> Kino.VegaLite.new()
 ```
 
-## 15.5 The Killer Feature for Erlang Devs: Operate Mode
+## 16.5 The Killer Feature for Erlang Devs: Operate Mode
 
 Livebook can attach to a **running node** (same cookie):
 
@@ -145,7 +145,7 @@ Kino.Process.render_sup_tree(App.Supervisor)     # supervision tree as a diagram
 Not `:observer.start()` here — Observer is a desktop GUI, and running it via
 this path tries to open it on the *server*, which is usually headless. The
 notebook-native equivalents are the Kino calls above; for the real Observer,
-start it on your workstation and `Node.connect/1` from there (Ch 27 covers
+start it on your workstation and `Node.connect/1` from there (Ch 28 covers
 `:observer_cli` and `:etop` for terminals).
 
 This replaces a whole category of remote-shell debugging sessions with
@@ -179,9 +179,9 @@ token = System.fetch_env!("LB_GITHUB_TOKEN")
 ```
 
 Secrets never appear in notebook text, so `.livemd` files stay commit-safe —
-the same discipline as `runtime.exs` env lookups (Ch 09), one level down.
+the same discipline as `runtime.exs` env lookups (Ch 10), one level down.
 
-## 15.6 Executable Knowledge → Deployable Apps
+## 16.6 Executable Knowledge → Deployable Apps
 
 > **Markdown + Code + Data + Visualization + Runtime = executable knowledge**
 
@@ -242,4 +242,4 @@ regenerate a report, trigger a reindex — by someone who has never opened IEx.
 3. Learn, Explore, Build, Operate.
 </details>
 
-**Next:** [Chapter 16 — Edge, IoT & Mobile](16-edge-iot-and-mobile.md)
+**Next:** [Chapter 17 — Edge, IoT & Mobile](17-edge-iot-and-mobile.md)

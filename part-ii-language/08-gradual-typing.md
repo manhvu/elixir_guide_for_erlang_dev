@@ -1,4 +1,4 @@
-# Chapter 7 — Gradual Typing
+# Chapter 8 — Gradual Typing
 
 Erlang gave you Dialyzer's success typings. Elixir is now building something
 more ambitious: a **set-theoretic, gradual type system** built into the
@@ -26,7 +26,7 @@ the workflow.
 > `dynamic()` — a region of deliberate uncertainty rather than a hole in
 > coverage. Keep running both. They fail differently.
 
-## 7.1 Set-Theoretic Types in One Minute
+## 8.1 Set-Theoretic Types in One Minute
 
 Traditional type systems ask: "What single named type is this value?"
 
@@ -81,7 +81,7 @@ So negation and intersection are *inferred and reported*, not hand-writable.
 That is the honest current state: you describe what you know with `|`,
 `dynamic()`, and maps/structs, and the compiler does the set algebra.
 
-## 7.2 Gradual Means You Adopt It by Doing Nothing
+## 8.2 Gradual Means You Adopt It by Doing Nothing
 
 The codebase splits into zones that coexist:
 
@@ -99,7 +99,7 @@ flowchart TD
   executed.
 - Add annotations where you want stronger guarantees.
 
-## 7.3 Seeing It Work
+## 8.3 Seeing It Work
 
 Sixty seconds, zero annotations. Create a scratch project and paste the
 examples below into `lib/`:
@@ -297,7 +297,7 @@ a downstream `String.length/1` stays **silent**. That is the gradual
 contract working as designed: report only what is provably fatal, absorb
 everything else as `dynamic()`.
 
-## 7.4 Dialyzer Comparison for Erlang Developers
+## 8.4 Dialyzer Comparison for Erlang Developers
 
 | Aspect | Dialyzer | Elixir gradual set-theoretic types |
 |--------|----------|------------------------------------|
@@ -422,14 +422,14 @@ During migration the two disagree productively: Dialyzer finds latent bugs
 in zones the gradual checker still treats as `dynamic()`, while the
 compiler catches regressions on every build in zones you have tightened.
 
-## 7.5 Adoption Playbook (Step-by-Step)
+## 8.5 Adoption Playbook (Step-by-Step)
 
 1. Upgrade to Elixir 1.20+ (`mise use elixir 1.20`, asdf, etc.).
 2. Run `mix compile --warnings-as-errors` in CI to freeze current state.
 3. Read each type warning; fix genuine bugs immediately (they're verified).
 4. **Add guards and clauses at public boundaries** — this is what the checker
    reads. Write `@spec` too, for docs and Dialyzer, but understand it does
-   not enforce anything on its own (§7.4).
+   not enforce anything on its own (§8.4).
 5. Tighten gradually inward; leave glue/UI layers `dynamic()` longest.
 
 A first annotation, showing the new type syntax alongside classic typespecs:
@@ -490,15 +490,15 @@ logic where inference is strongest.
   annotation syntax including the new set-theoretic forms
 - [Gradual set-theoretic types](https://hexdocs.pm/elixir/gradual-set-theoretic-types.html) —
   the official design page; read the "type inference" section twice
-- the `typing_demo` scratch project from §7.3 — break it on purpose: change a
+- the `typing_demo` scratch project from §8.3 — break it on purpose: change a
   guard, watch the checker trace exactly where the incompatible type flows from
 - [Dialyzer docs](https://www.erlang.org/doc/apps/dialyzer) — for comparison;
-  keep both running during migration (§7.4). Dialyzer's
+  keep both running during migration (§8.4). Dialyzer's
   [success typing](https://www.erlang.org/doc/apps/dialyzer/how_to_read_failures.html)
   page explains the reference model this chapter contrasts against
 - Exercise idea: take one of your pure modules, delete nothing, and count how
   many verified warnings plain `mix compile` surfaces on Elixir 1.20+
-- Exercise idea: reproduce §7.4's `@spec` finding. Write a callee with a
+- Exercise idea: reproduce §8.4's `@spec` finding. Write a callee with a
   narrow `@spec` and a body that infers `dynamic()`, call it wrongly from
   another module, and confirm silence. Then add one guard and confirm the
   warning appears — that difference is the whole chapter in one experiment
@@ -524,7 +524,7 @@ logic where inference is strongest.
 4. Probably not. The checker infers the callee's contract from its *body*; a
    narrow `@spec` over a body that infers `dynamic()` buys no caller-side
    checking, and the spec is not validated against the body either. Add a guard
-   (`when is_binary(x)`) and the same call is reported. That is §7.4's
+   (`when is_binary(x)`) and the same call is reported. That is §8.4's
    central finding — write guards, not specs, if you want enforcement.
 5. Inside a callback passed to a higher-order function: `Enum.map/2`,
    `Enum.reduce/3`, `Map.new/2`, and `for` comprehensions. The moment a
@@ -533,4 +533,4 @@ logic where inference is strongest.
    is unchecked.
 </details>
 
-**Next:** [Chapter 8 — The Compilation Model](08-the-compilation-model.md)
+**Next:** [Chapter 9 — The Compilation Model](09-the-compilation-model.md)

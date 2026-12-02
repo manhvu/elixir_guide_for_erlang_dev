@@ -1,4 +1,4 @@
-# Chapter 11 — Ecto: The Data Layer
+# Chapter 12 — Ecto: The Data Layer
 
 Ecto is the persistence toolkit of the Elixir world — and for an Erlang
 developer it is refreshingly familiar in spirit: no hidden magic, no
@@ -9,7 +9,7 @@ pipelines, and every query is a value you can build, inspect, and compose.
 This chapter takes you from "what is a changeset?" to confidently designing
 a data layer the way Phoenix applications do.
 
-## 11.1 Why Ecto Is Not an ORM
+## 12.1 Why Ecto Is Not an ORM
 
 Classic ORMs tangle three concerns into one object: shape, validation, and
 persistence. Ecto splits them into three explicit pieces:
@@ -44,7 +44,7 @@ Why this matters in practice:
 > module so callers couldn't leak table names everywhere, you already think
 > in contexts-and-repos. Ecto formalizes exactly that discipline.
 
-## 11.2 Setting Up: The Repo Lives in Your Supervision Tree
+## 12.2 Setting Up: The Repo Lives in Your Supervision Tree
 
 The Repo is an OTP process (a pool of DB connections, actually). It belongs
 in your application's supervision tree — which you can now read fluently
@@ -112,14 +112,14 @@ dropped from the queue after 5000ms
   `:queue_target`/`:queue_interval` allow. Raising `pool_size` only helps if
   Postgres can take it; otherwise find the hot query.
 - *Ownership error* in tests: a process tried to use a connection checked
-  out by another process (see §11.8).
+  out by another process (see §12.8).
 
 Sizing rule of thumb: cores × 2, plus headroom for background work, capped
 by Postgres `max_connections` minus room for other clients. The pool is
 itself a supervised tree — inspect it with `:sys.get_state(MyApp.Repo)` or
 watch checkouts live in Observer.
 
-## 11.3 Schemas: Structs With Database Mapping
+## 12.3 Schemas: Structs With Database Mapping
 
 A schema is Ch 02's struct plus a mapping to table columns:
 
@@ -158,13 +158,13 @@ Reading guide, line by line:
 - `virtual: true` fields exist on the struct but have no column — handy for
   form inputs like password confirmation
 - `has_many` does **not** load anything by itself. It only declares how to
-  find related rows when you explicitly ask (§11.5 preloads)
+  find related rows when you explicitly ask (§12.5 preloads)
 
 You can also define schemas **without a table** (`embedded_schema`) — plain
 validated structs for forms, API payloads, config. Same changeset machinery,
 no database involved.
 
-## 11.4 Changesets: Validation as a Visible Pipeline
+## 12.4 Changesets: Validation as a Visible Pipeline
 
 The changeset is where Ecto differs most sharply from ORM habits. A
 changeset is itself a **value** — a `%Changeset{}` struct accumulating
@@ -305,7 +305,7 @@ violation, and Repo translates it into `{:error, %Changeset{errors:
 [email: {"has already been taken", ...}]}}`. Check and write share one
 transaction — there is no window between "looked fine" and "written".
 
-## 11.5 Queries Are Values
+## 12.5 Queries Are Values
 
 Queries compose as ordinary data structures before ever touching a wire:
 
@@ -480,7 +480,7 @@ Write-side helpers mirror read-side explicitness: `Repo.insert(cs)`,
 `Repo.update(cs)`, `Repo.delete(user)`, and `Ecto.Multi` for multi-step
 transactions you compose and inspect like any pipeline (see Explore More).
 
-## 11.6 Migrations Ship With Mix
+## 12.6 Migrations Ship With Mix
 
 Schema evolution is versioned, reviewable Elixir:
 
@@ -581,7 +581,7 @@ end
 ```
 
 Rule of thumb: DDL goes in `change/1` (auto-reversible), bulk data in
-`up/0`/`down/0`. Large backfills belong in batches or Oban jobs (Ch 13) —
+`up/0`/`down/0`. Large backfills belong in batches or Oban jobs (Ch 14) —
 not one giant `UPDATE` holding locks for minutes.
 
 > **Runnable note:** want to try the full round-trip right now? In Livebook:
@@ -610,7 +610,7 @@ not a URL — `":memory:"` is the whole value:
 > That is the complete throwaway database: an adapter module, a config key,
 > a started Repo, and a migration.
 
-## 11.7 Contexts: The Public API of Your Domain
+## 12.7 Contexts: The Public API of Your Domain
 
 Phoenix's architectural convention (and a good one even without Phoenix):
 **never call `Repo` or build queries outside context modules**. Controllers,
@@ -676,7 +676,7 @@ Because a Multi is *data*, you can unit-test the steps dry, append steps
 conditionally before execution, and log the exact plan — compositional
 control your `mnesia:transaction(fun)` closures never had.
 
-## 11.8 Testing: Sandbox Mode Explained
+## 12.8 Testing: Sandbox Mode Explained
 
 ExUnit + Ecto give transactional test isolation using the database's own
 mechanism:
@@ -766,7 +766,7 @@ Non-async suites skip all of this and call
 `Ecto.Adapters.SQL.Sandbox.mode(MyApp.Repo, {:shared, self()})` in
 `test_helper.exs`, sharing the owner with every process of that test.
 
-## 11.9 From Erlang You Know: Ecto ↔ Mnesia
+## 12.9 From Erlang You Know: Ecto ↔ Mnesia
 
 | Concern | Mnesia habit | Ecto equivalent |
 |---------|--------------|-----------------|
@@ -818,4 +818,4 @@ Mnesia for hot ephemeral state, Ecto/Postgres for durable relational data.
    back on exit, so concurrent tests see isolated snapshots of the DB.
 </details>
 
-**Next:** [Chapter 12 — Ash: Declarative Domain Modeling](12-ash-declarative-domain-modeling.md)
+**Next:** [Chapter 13 — Ash: Declarative Domain Modeling](13-ash-declarative-domain-modeling.md)

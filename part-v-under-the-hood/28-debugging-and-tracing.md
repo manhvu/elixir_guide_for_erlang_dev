@@ -1,4 +1,4 @@
-# Chapter 27 — Debugging & Tracing Techniques
+# Chapter 28 — Debugging & Tracing Techniques
 
 Everything in this chapter exists in your Erlang world — `dbg`, tracing,
 Observer — but Elixir layers ergonomic front ends over them and adds a few
@@ -10,7 +10,7 @@ stop execution → watch processes → trace the machine → profile it.
 > in. `dbg` is the `:dbg` module you know, reachable without leaving
 > Elixir. Observer is Observer.
 
-## 27.1 Spying on Values: `IO.inspect/2` and `dbg/2`
+## 28.1 Spying on Values: `IO.inspect/2` and `dbg/2`
 
 `IO.inspect/2` returns its argument unchanged, which makes it a safe
 probe anywhere — including mid-pipeline:
@@ -58,7 +58,7 @@ Rule of thumb: `IO.inspect` for quick labels, `dbg` when you want the
 *code* next to the value. Neither requires a shell attached — both work
 in tests and logs.
 
-## 27.2 Stop the World: Pry and Breakpoints
+## 28.2 Stop the World: Pry and Breakpoints
 
 ### Pry — step in where `dbg` sits
 
@@ -108,7 +108,7 @@ iex -S mix test --breakpoints --failed
 iex -S mix test -b path/to/file:line
 ```
 
-## 27.3 The IEx Session Is a Debugging Environment
+## 28.3 The IEx Session Is a Debugging Environment
 
 An Erlang veteran keeps a `~/.erlang` file; Elixir's equivalent is
 **`.iex.exs`** in the project root — auto-loaded by every
@@ -148,7 +148,7 @@ export ERL_AFLAGS="-kernel shell_history enabled"
 - `respawn/0` — restart the shell *inside the same node* after you broke
   it, keeping the app and all processes alive.
 
-## 27.4 Watching Processes: Observer
+## 28.4 Watching Processes: Observer
 
 For system-level debugging, `:observer` beats every code-level tool:
 
@@ -182,12 +182,12 @@ usually is not installed at all, these are what you actually reach for:
   lengths and memory, sortable.
 - `runtime_info/0` in IEx — mini dashboard, no dependency
 - Phoenix LiveDashboard — the web version, already mounted in generated
-  Phoenix apps (Ch 10 §10.6's telemetry events feed it)
+  Phoenix apps (Ch 11 §11.6's telemetry events feed it)
 
 Prefer these over "connect from a graphical node" when the target is a
 container: they need no second machine and no WX.
 
-## 27.5 Tracing: `:sys.trace`, `:dbg`, and recon
+## 28.5 Tracing: `:sys.trace`, `:dbg`, and recon
 
 ### Trace one OTP process
 
@@ -251,24 +251,24 @@ is `Extrace` (the Elixir wrapper, `{:extrace, "~> 0.3"}`), which does export
   application-level breadcrumbs (levels compared via
   `Logger.compare_levels/2`).
 - Framework events ride `:telemetry` — Phoenix/Ecto emit spans at every
-  boundary (Ch 10 §10.6); attach handlers or point LiveDashboard/Telemetry.Metrics
+  boundary (Ch 11 §11.6); attach handlers or point LiveDashboard/Telemetry.Metrics
   at them before writing your own instrumentation.
 
-## 27.6 When Config Lies: Debugging Compile-Time vs Runtime Configuration
+## 28.6 When Config Lies: Debugging Compile-Time vs Runtime Configuration
 
 A large class of "the code is right but behaves wrong" bugs is config read
 at the wrong time. The compile-time vs runtime split is canonical in
-Ch 09 §9.4 — read that first. `config.exs` freezes at build time;
+Ch 10 §10.4 — read that first. `config.exs` freezes at build time;
 `runtime.exs` reads env at every boot. What follows is only the symptom table:
 
 | Symptom | Likely cause | Probe |
 |---------|--------------|-------|
-| Release ignores env vars | value baked into `config.exs`/`prod.exs` | move to `runtime.exs` (Ch 09 §9.4) |
+| Release ignores env vars | value baked into `config.exs`/`prod.exs` | move to `runtime.exs` (Ch 10 §10.4) |
 | Test passes, prod crashes | `test.exs` overrode the value | `Application.get_all_env(:my_app)` in both |
 | Value is `nil` in runtime.exs | env var not exported / wrong name | `System.get_env("MEDIA_PATH")` in iex on the target |
 | Library sees stale value | it read config at compile time | move the read to `runtime.exs`, then read with `Application.get_env/2` in `init/1` |
 
-## 27.7 Profiling and the Heavy Artillery
+## 28.7 Profiling and the Heavy Artillery
 
 When tracing says *where* but not *why*, escalate:
 
@@ -287,9 +287,9 @@ When tracing says *where* but not *why*, escalate:
 - [Elixir — Debugging guide](https://hexdocs.pm/elixir/debugging.html) —
   the official tour this chapter follows
 - [Mạnh Vũ — Elixir Tricks & Tips for debugging & developing](https://dev.to/manhvanvu/elixir-tricks-tips-for-develop-debugging-1p0p) —
-  the `.iex.exs`, Observer-in-dev, and shell-history tips of §27.3
+  the `.iex.exs`, Observer-in-dev, and shell-history tips of §28.3
 - [Mạnh Vũ — Elixir Configuration & Environment variables](https://dev.to/manhvanvu/elixir-configuration-environment-variables-4j1f) —
-  the compile-time/runtime split behind §27.6
+  the compile-time/runtime split behind §28.6
 - [recon documentation](https://ferd.github.io/recon/) — every function is
   documented with a "when to use on a live node" note
 - Exercise idea: take a failing test and fix it three ways — `dbg` in the
@@ -322,5 +322,5 @@ When tracing says *where* but not *why*, escalate:
    in the function's lexical scope; breakpoints bind arguments only.
 </details>
 
-**Next:** [Chapter 28 — LLM Integration & Agents](../part-vi-practice/28-llm-integration-and-agents.md)
-— Part V is done; Ch 30 is the migration roadmap if you want practice first.
+**Next:** [Chapter 29 — LLM Integration & Agents](../part-vi-practice/29-llm-integration-and-agents.md)
+— Part V is done; Ch 31 is the migration roadmap if you want practice first.

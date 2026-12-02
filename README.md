@@ -53,56 +53,57 @@ syntax and tooling layer differ.
 | [03](part-i-foundations/03-tooling-from-rebar3-to-mix.md) | Tooling: From rebar3 to Mix | First project step-by-step, deps, tests, releases |
 | [04](part-i-foundations/04-pipes-enum-and-stream.md) | Pipes, Enum & Stream | Idiomatic data flow |
 | [05](part-i-foundations/05-behaviours-protocols-structs.md) | Behaviours, Protocols & Structs | Polymorphism in Elixir |
+| [06](part-i-foundations/06-process-toolbox.md) | The Process Toolbox You Don't Have to Build | Agent, Task, supervisor, Registry, Application — with failure semantics |
 
 ### Part II — Language Power-ups: What Elixir Adds
 
 | Ch | Title | What You'll Learn |
 |----|-------|-------------------|
-| [06](part-ii-language/06-metaprogramming-and-dsls.md) | Metaprogramming & DSLs | Macros, AST, why Phoenix/Ecto feel native |
-| [07](part-ii-language/07-gradual-typing.md) | Gradual Typing | Set-theoretic types, `mix compile` diagnostics |
-| [08](part-ii-language/08-the-compilation-model.md) | The Compilation Model | `.ex` → AST → macros → BEAM bytecode |
-| [09](part-ii-language/09-mix-releases-and-running-otp-apps.md) | Mix, Releases & Running OTP Apps | Build pipeline, config timing, releases, hot upgrades |
+| [07](part-ii-language/07-metaprogramming-and-dsls.md) | Metaprogramming & DSLs | Macros, AST, why Phoenix/Ecto feel native |
+| [08](part-ii-language/08-gradual-typing.md) | Gradual Typing | Set-theoretic types, `mix compile` diagnostics |
+| [09](part-ii-language/09-the-compilation-model.md) | The Compilation Model | `.ex` → AST → macros → BEAM bytecode |
+| [10](part-ii-language/10-mix-releases-and-running-otp-apps.md) | Mix, Releases & Running OTP Apps | Build pipeline, config timing, releases, hot upgrades |
 
 ### Part III — The Ecosystem Map
 
 | Ch | Title | What You'll Learn |
 |----|-------|-------------------|
-| [10](part-iii-ecosystem/10-phoenix-and-liveview.md) | Phoenix & LiveView | OTP processes as web architecture |
-| [11](part-iii-ecosystem/11-ecto-the-data-layer.md) | Ecto: The Data Layer | Schemas, changesets, queries, migrations, sandbox testing |
-| [12](part-iii-ecosystem/12-ash-declarative-domain-modeling.md) | Ash: Declarative Domain Modeling | Resources, actions, policies, swappable data layers |
-| [13](part-iii-ecosystem/13-data-jobs-and-pipelines.md) | Data, Jobs & Pipelines | Oban, Broadway/GenStage, Explorer |
-| [14](part-iii-ecosystem/14-high-level-process-frameworks.md) | High-Level Process Frameworks | Reactor sagas, Jido agents, the abstraction ladder |
-| [15](part-iii-ecosystem/15-livebook.md) | Livebook | Interactive exploration of live systems |
-| [16](part-iii-ecosystem/16-edge-iot-and-mobile.md) | Edge, IoT & Mobile | Nerves, AtomVM, Mob/Dala |
+| [11](part-iii-ecosystem/11-phoenix-and-liveview.md) | Phoenix & LiveView | OTP processes as web architecture |
+| [12](part-iii-ecosystem/12-ecto-the-data-layer.md) | Ecto: The Data Layer | Schemas, changesets, queries, migrations, sandbox testing |
+| [13](part-iii-ecosystem/13-ash-declarative-domain-modeling.md) | Ash: Declarative Domain Modeling | Resources, actions, policies, swappable data layers |
+| [14](part-iii-ecosystem/14-data-jobs-and-pipelines.md) | Data, Jobs & Pipelines | Oban, Broadway/GenStage, Explorer |
+| [15](part-iii-ecosystem/15-high-level-process-frameworks.md) | High-Level Process Frameworks | Reactor sagas, Jido agents, the abstraction ladder |
+| [16](part-iii-ecosystem/16-livebook.md) | Livebook | Interactive exploration of live systems |
+| [17](part-iii-ecosystem/17-edge-iot-and-mobile.md) | Edge, IoT & Mobile | Nerves, AtomVM, Mob/Dala |
 
 ### Part IV — AI on the BEAM
 
 | Ch | Title | What You'll Learn |
 |----|-------|-------------------|
-| [17](part-iv-ai/17-nx-fundamentals.md) | Nx Fundamentals | Tensors, `defn`, autodiff |
-| [18](part-iv-ai/18-backends-exla-emlx.md) | Backends: EXLA, EMLX & Hardware | The what/how separation |
-| [19](part-iv-ai/19-training-with-axon.md) | Training Models with Axon | MNIST end-to-end, CNNs, transfer learning |
-| [20](part-iv-ai/20-bumblebee-pretrained-models.md) | Bumblebee: Pre-trained Models | Hugging Face in Elixir, zero Python |
-| [21](part-iv-ai/21-production-inference-nx-serving.md) | Production Inference: Nx.Serving | Batched serving + the `mnist_phoenix` app |
+| [18](part-iv-ai/18-nx-fundamentals.md) | Nx Fundamentals | Tensors, `defn`, autodiff |
+| [19](part-iv-ai/19-backends-exla-emlx.md) | Backends: EXLA, EMLX & Hardware | The what/how separation |
+| [20](part-iv-ai/20-training-with-axon.md) | Training Models with Axon | MNIST end-to-end, CNNs, transfer learning |
+| [21](part-iv-ai/21-bumblebee-pretrained-models.md) | Bumblebee: Pre-trained Models | Hugging Face in Elixir, zero Python |
+| [22](part-iv-ai/22-production-inference-nx-serving.md) | Production Inference: Nx.Serving | Batched serving + the `mnist_phoenix` app |
 
 ### Part V — Under the Hood: Deep Dives
 
 | Ch | Title | What You'll Learn |
 |----|-------|-------------------|
-| [22](part-v-under-the-hood/22-processes-deep-dive.md) | Processes Deep Dive | Spawn, mailboxes, links, monitors, exit signals |
-| [23](part-v-under-the-hood/23-genserver-deep-dive.md) | GenServer Under the Microscope | The call protocol decoded, timeouts, `terminate`, debugging |
-| [24](part-v-under-the-hood/24-supervision-deep-dive.md) | Supervisors Deep Dive | Child specs, strategies, restart budgets, shutdown order |
-| [25](part-v-under-the-hood/25-pattern-matching-deep-dive.md) | Pattern Matching Deep Dive | How `=` executes, pins, maps/structs, binary segments |
-| [26](part-v-under-the-hood/26-otp-wisdom.md) | OTP Wisdom | Fail fast, isolation, matching as design, sagas/Reactor |
-| [27](part-v-under-the-hood/27-debugging-and-tracing.md) | Debugging & Tracing Techniques | `IO.inspect`/`dbg`, pry, breakpoints, IEx setup, Observer, `:sys.trace`/`:dbg`/recon, config debugging |
+| [23](part-v-under-the-hood/23-processes-deep-dive.md) | Processes Deep Dive | Spawn, mailboxes, links, monitors, exit signals |
+| [24](part-v-under-the-hood/24-genserver-deep-dive.md) | GenServer Under the Microscope | The call protocol decoded, timeouts, `terminate`, debugging |
+| [25](part-v-under-the-hood/25-supervision-deep-dive.md) | Supervisors Deep Dive | Child specs, strategies, restart budgets, shutdown order |
+| [26](part-v-under-the-hood/26-pattern-matching-deep-dive.md) | Pattern Matching Deep Dive | How `=` executes, pins, maps/structs, binary segments |
+| [27](part-v-under-the-hood/27-otp-wisdom.md) | OTP Wisdom | Fail fast, isolation, matching as design, sagas/Reactor |
+| [28](part-v-under-the-hood/28-debugging-and-tracing.md) | Debugging & Tracing Techniques | `IO.inspect`/`dbg`, pry, breakpoints, IEx setup, Observer, `:sys.trace`/`:dbg`/recon, config debugging |
 
 ### Part VI — Practice & Direction
 
 | Ch | Title | What You'll Learn |
 |----|-------|-------------------|
-| [28](part-vi-practice/28-llm-integration-and-agents.md) | LLM Integration & Agents | Adapters, streaming, RAG, agent frameworks |
-| [29](part-vi-practice/29-architecture-philosophy.md) | Architecture Philosophy | BEAM orchestrates; specialized runtimes compute |
-| [30](part-vi-practice/30-migration-roadmap.md) | The Migration Roadmap | 8-week step-by-step plan with checklists |
+| [29](part-vi-practice/29-llm-integration-and-agents.md) | LLM Integration & Agents | Adapters, streaming, RAG, agent frameworks |
+| [30](part-vi-practice/30-architecture-philosophy.md) | Architecture Philosophy | BEAM orchestrates; specialized runtimes compute |
+| [31](part-vi-practice/31-migration-roadmap.md) | The Migration Roadmap | 8-week step-by-step plan with checklists |
 
 ### Part VII — AI Practice Labs
 
@@ -112,12 +113,12 @@ collection — all-new examples, none reused from earlier chapters.
 
 | Lab | Title | Livebook | Pairs With |
 |-----|-------|----------|------------|
-| [LAB 1](part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd) | Nx Optimization: Tilting Solar Panels | `LAB1_nx_tilt_optimizer.livemd` | Ch 17, 18 |
-| [LAB 2](part-vii-ai-practice-labs/livebooks/LAB2_scholar_iris.livemd) | Classical ML with Scholar: The Iris Botanist | `LAB2_scholar_iris.livemd` | Ch 13, 17 |
-| [LAB 3](part-vii-ai-practice-labs/livebooks/LAB3_axon_spiral.livemd) | Axon: Untangling the Two Spirals | `LAB3_axon_spiral.livemd` | Ch 19 |
-| [LAB 4](part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd) | CNN on Fashion-MNIST: Wardrobe Vision | `LAB4_cnn_fashion_mnist.livemd` | Ch 19, 21 |
-| [LAB 5](part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) | Character-Level LSTM: A Tiny Text Generator | `LAB5_char_lstm.livemd` | Ch 19, 20 |
-| [LAB 6](part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) | Bumblebee Semantic Search: The Support Desk | `LAB6_bumblebee_semantic_search.livemd` | Ch 20, 28 |
+| [LAB 1](part-vii-ai-practice-labs/livebooks/LAB1_nx_tilt_optimizer.livemd) | Nx Optimization: Tilting Solar Panels | `LAB1_nx_tilt_optimizer.livemd` | Ch 18, 19 |
+| [LAB 2](part-vii-ai-practice-labs/livebooks/LAB2_scholar_iris.livemd) | Classical ML with Scholar: The Iris Botanist | `LAB2_scholar_iris.livemd` | Ch 14, 18 |
+| [LAB 3](part-vii-ai-practice-labs/livebooks/LAB3_axon_spiral.livemd) | Axon: Untangling the Two Spirals | `LAB3_axon_spiral.livemd` | Ch 20 |
+| [LAB 4](part-vii-ai-practice-labs/livebooks/LAB4_cnn_fashion_mnist.livemd) | CNN on Fashion-MNIST: Wardrobe Vision | `LAB4_cnn_fashion_mnist.livemd` | Ch 20, 22 |
+| [LAB 5](part-vii-ai-practice-labs/livebooks/LAB5_char_lstm.livemd) | Character-Level LSTM: A Tiny Text Generator | `LAB5_char_lstm.livemd` | Ch 20, 21 |
+| [LAB 6](part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) | Bumblebee Semantic Search: The Support Desk | `LAB6_bumblebee_semantic_search.livemd` | Ch 21, 29 |
 
 ### Appendix A — Design Patterns on the BEAM
 
@@ -132,18 +133,18 @@ Full runnable examples live in the companion
 ## How to Read This Book
 
 **Fast track** (you want productivity this week):
-Ch 01 → 02 → 03 → 04 → 09 → 10 → 25 → 30. Ch 25 is here because it is the
+Ch 01 → 02 → 03 → 04 → 10 → 11 → 26 → 31. Ch 26 is here because it is the
 one chapter that names every Erlang reflex Elixir breaks — rebinding,
-match semantics, pinned sizes — and Ch 30's Phase 1 assumes you have read
+match semantics, pinned sizes — and Ch 31's Phase 1 assumes you have read
 it.
 
 **Deep dive** (you want the full ecosystem picture):
 Read straight through. Each chapter ends with a checkpoint.
 
 **Under the hood track** (you want to know exactly how it works):
-Part V — Ch 22 → 23 → 24 → 25 → 26 → 27, then on to Ch 28.
+Part V — Ch 23 → 24 → 25 → 26 → 27 → 28, then on to Ch 29.
 Self-contained deep dives; drop in whenever a mechanism surprises you, or
-read as a unit after Ch 14.
+read as a unit after Ch 15.
 
 **Practice lab track** (learn AI by running it):
 Part VII — LAB 1 → LAB 6. Each lab is a runnable Livebook in
@@ -167,9 +168,9 @@ pattern mapping. Not part of any track; consult on demand.
   line (OTP 28/29 as of writing); check Elixir's
   [Compatibility and deprecations](https://hexdocs.pm/elixir/compatibility-and-deprecations.html)
   for the pairing
-- **Elixir 1.15+**, recommended **1.20+** for gradual typing (Ch 07; verified
+- **Elixir 1.15+**, recommended **1.20+** for gradual typing (Ch 08; verified
   against 1.20.3, re-verified on 1.20.4)
-- **Livebook** for interactive exploration (Ch 15; several chapters run code
+- **Livebook** for interactive exploration (Ch 16; several chapters run code
   in Livebook cells):
 
 ```bash

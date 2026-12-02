@@ -9,46 +9,47 @@
 - [03 — Tooling: From rebar3 to Mix](part-i-foundations/03-tooling-from-rebar3-to-mix.md)
 - [04 — Pipes, Enum & Stream](part-i-foundations/04-pipes-enum-and-stream.md)
 - [05 — Behaviours, Protocols & Structs](part-i-foundations/05-behaviours-protocols-structs.md)
+- [06 — The Process Toolbox You Don't Have to Build](part-i-foundations/06-process-toolbox.md)
 
 # Part II — Language Power-ups: What Elixir Adds
 
-- [06 — Metaprogramming & DSLs](part-ii-language/06-metaprogramming-and-dsls.md)
-- [07 — Gradual Typing](part-ii-language/07-gradual-typing.md)
-- [08 — The Compilation Model](part-ii-language/08-the-compilation-model.md)
-- [09 — Mix, Releases & Running OTP Apps](part-ii-language/09-mix-releases-and-running-otp-apps.md)
+- [07 — Metaprogramming & DSLs](part-ii-language/07-metaprogramming-and-dsls.md)
+- [08 — Gradual Typing](part-ii-language/08-gradual-typing.md)
+- [09 — The Compilation Model](part-ii-language/09-the-compilation-model.md)
+- [10 — Mix, Releases & Running OTP Apps](part-ii-language/10-mix-releases-and-running-otp-apps.md)
 
 # Part III — The Ecosystem Map
 
-- [10 — Phoenix & LiveView](part-iii-ecosystem/10-phoenix-and-liveview.md)
-- [11 — Ecto: The Data Layer](part-iii-ecosystem/11-ecto-the-data-layer.md)
-- [12 — Ash: Declarative Domain Modeling](part-iii-ecosystem/12-ash-declarative-domain-modeling.md)
-- [13 — Data, Jobs & Pipelines](part-iii-ecosystem/13-data-jobs-and-pipelines.md)
-- [14 — High-Level Process Frameworks](part-iii-ecosystem/14-high-level-process-frameworks.md)
-- [15 — Livebook](part-iii-ecosystem/15-livebook.md)
-- [16 — Edge, IoT & Mobile](part-iii-ecosystem/16-edge-iot-and-mobile.md)
+- [11 — Phoenix & LiveView](part-iii-ecosystem/11-phoenix-and-liveview.md)
+- [12 — Ecto: The Data Layer](part-iii-ecosystem/12-ecto-the-data-layer.md)
+- [13 — Ash: Declarative Domain Modeling](part-iii-ecosystem/13-ash-declarative-domain-modeling.md)
+- [14 — Data, Jobs & Pipelines](part-iii-ecosystem/14-data-jobs-and-pipelines.md)
+- [15 — High-Level Process Frameworks](part-iii-ecosystem/15-high-level-process-frameworks.md)
+- [16 — Livebook](part-iii-ecosystem/16-livebook.md)
+- [17 — Edge, IoT & Mobile](part-iii-ecosystem/17-edge-iot-and-mobile.md)
 
 # Part IV — AI on the BEAM
 
-- [17 — Nx Fundamentals](part-iv-ai/17-nx-fundamentals.md)
-- [18 — Backends: EXLA, EMLX & Hardware](part-iv-ai/18-backends-exla-emlx.md)
-- [19 — Training Models with Axon](part-iv-ai/19-training-with-axon.md)
-- [20 — Bumblebee: Pre-trained Models](part-iv-ai/20-bumblebee-pretrained-models.md)
-- [21 — Production Inference: Nx.Serving](part-iv-ai/21-production-inference-nx-serving.md)
+- [18 — Nx Fundamentals](part-iv-ai/18-nx-fundamentals.md)
+- [19 — Backends: EXLA, EMLX & Hardware](part-iv-ai/19-backends-exla-emlx.md)
+- [20 — Training Models with Axon](part-iv-ai/20-training-with-axon.md)
+- [21 — Bumblebee: Pre-trained Models](part-iv-ai/21-bumblebee-pretrained-models.md)
+- [22 — Production Inference: Nx.Serving](part-iv-ai/22-production-inference-nx-serving.md)
 
 # Part V — Under the Hood: Deep Dives
 
-- [22 — Processes Deep Dive](part-v-under-the-hood/22-processes-deep-dive.md)
-- [23 — GenServer Under the Microscope](part-v-under-the-hood/23-genserver-deep-dive.md)
-- [24 — Supervisors Deep Dive](part-v-under-the-hood/24-supervision-deep-dive.md)
-- [25 — Pattern Matching Deep Dive](part-v-under-the-hood/25-pattern-matching-deep-dive.md)
-- [26 — OTP Wisdom](part-v-under-the-hood/26-otp-wisdom.md)
-- [27 — Debugging & Tracing Techniques](part-v-under-the-hood/27-debugging-and-tracing.md)
+- [23 — Processes Deep Dive](part-v-under-the-hood/23-processes-deep-dive.md)
+- [24 — GenServer Under the Microscope](part-v-under-the-hood/24-genserver-deep-dive.md)
+- [25 — Supervisors Deep Dive](part-v-under-the-hood/25-supervision-deep-dive.md)
+- [26 — Pattern Matching Deep Dive](part-v-under-the-hood/26-pattern-matching-deep-dive.md)
+- [27 — OTP Wisdom](part-v-under-the-hood/27-otp-wisdom.md)
+- [28 — Debugging & Tracing Techniques](part-v-under-the-hood/28-debugging-and-tracing.md)
 
 # Part VI — Practice & Direction
 
-- [28 — LLM Integration & Agents](part-vi-practice/28-llm-integration-and-agents.md)
-- [29 — Architecture Philosophy](part-vi-practice/29-architecture-philosophy.md)
-- [30 — The Migration Roadmap](part-vi-practice/30-migration-roadmap.md)
+- [29 — LLM Integration & Agents](part-vi-practice/29-llm-integration-and-agents.md)
+- [30 — Architecture Philosophy](part-vi-practice/30-architecture-philosophy.md)
+- [31 — The Migration Roadmap](part-vi-practice/31-migration-roadmap.md)
 
 # Part VII — AI Practice Labs
 

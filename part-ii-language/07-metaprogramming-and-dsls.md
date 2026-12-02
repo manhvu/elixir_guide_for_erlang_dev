@@ -1,4 +1,4 @@
-# Chapter 6 — Metaprogramming & DSLs
+# Chapter 7 — Metaprogramming & DSLs
 
 Elixir macros operate on the language's own AST at compile time. This is not a
 party trick — it is the infrastructure the ecosystem is built on. It explains
@@ -14,13 +14,13 @@ language constructs.
 > code that runs at compile time and emits code — with the sharp edges
 > filed off.
 
-## 6.1 What Compilers Actually Do With Your Code
+## 7.1 What Compilers Actually Do With Your Code
 
 Before macros, fix the compilation picture — the full pipeline diagram is
-canonical in Ch 08 §8.1. In one line: source → AST → macro expansion (this
+canonical in Ch 09 §9.1. In one line: source → AST → macro expansion (this
 chapter) → BEAM bytecode → VM.
 
-## 6.2 A Minimal Macro
+## 7.2 A Minimal Macro
 
 Two cells (paste in Livebook or IEx). Keep them separate — see the note
 after cell 2.
@@ -82,7 +82,7 @@ Reading guide:
   | Callback | Fires | Used by |
   |----------|-------|---------|
   | `__using__/1` | at `use Foo` | inject imports/defs/`@behaviour` |
-  | `__before_compile__/1` | after the module body, before compile | DSLs that collect clauses (§6.4) |
+  | `__before_compile__/1` | after the module body, before compile | DSLs that collect clauses (§7.4) |
   | `__after_compile__/2` | after compile, gets the bytecode | emit files, run codegen |
   | `__on_definition__/6` | on every `def` in the using module | macro tracing, DSL registries |
 
@@ -116,7 +116,7 @@ The classic first mistake is treating a macro argument as a *value*
 instead of splicing it:
 
 Evaluate the `defmodule` and the `require`/calls as **separate cells**, as in
-§6.2 — one cell for the module, one for the use:
+§7.2 — one cell for the module, one for the use:
 
 ```elixir
 # cell 1
@@ -184,7 +184,7 @@ CallerMod.go()             #=> 42
 ### bind_quoted & unquote_splicing: The Injection Toolkit
 
 Two mechanics appear in every serious macro (including the Validator DSL
-in §6.3) and deserve their own pass before you meet them in the wild.
+in §7.3) and deserve their own pass before you meet them in the wild.
 
 **`bind_quoted:` solves double evaluation.** Splicing the same argument AST
 twice evaluates it twice at the call site:
@@ -239,7 +239,7 @@ Without the splice, `def f([x])` would define a one-argument function whose
 parameter is a literal list. With it, `[x]` becomes the parameter list
 `(x)`.
 
-Re-reading §6.3's Validator with these eyes: `field/2` records through
+Re-reading §7.3's Validator with these eyes: `field/2` records through
 `bind_quoted`, and `__before_compile__` builds its clause list then splices
 it with `unquote_splicing(clauses)` ahead of the fallback clause. There is
 no third mechanism to learn for reading most library macros.
@@ -268,7 +268,7 @@ end
 `Macro.to_string/1` renders any AST back into readable code. Expand,
 print, read — no debugger required.
 
-## 6.3 Why the Ecosystem Looks Like It Does
+## 7.3 Why the Ecosystem Looks Like It Does
 
 Metaprogramming pipeline feeding major libraries:
 
@@ -456,7 +456,7 @@ Two details carry the design: `accumulate: true` makes `@fields` grow
 into a list instead of being overwritten per call, and generated code is
 plain pattern-matched clauses — zero runtime reflection.
 
-## 6.4 Practical Guidance for Erlang Developers
+## 7.4 Practical Guidance for Erlang Developers
 
 | Situation | Reach for |
 |-----------|-----------|
@@ -612,7 +612,7 @@ Elixir libraries grow syntax callers opt into line by line.
 ## Explore More
 
 - [Quote and unquote guide](https://hexdocs.pm/elixir/quote-and-unquote.html) —
-  the AST construction mechanics behind §6.2
+  the AST construction mechanics behind §7.2
 - [Domain-Specific Languages guide](https://hexdocs.pm/elixir/domain-specific-languages.html) —
   building your own DSL the way Ash/Ecto do
 - [`Macro` module](https://hexdocs.pm/elixir/Macro.html) — `expand_once`,
@@ -623,7 +623,7 @@ Elixir libraries grow syntax callers opt into line by line.
 - *Metaprogramming Elixir* (Chris McCord) — short, classic, still relevant
 - Exercise: run `Macro.expand_once(quote(do: x = 1 && 2), __ENV__)` and read
   the generated case tree — demystify one "magic" construct today
-- Exercise: reproduce the `location: :keep` experiment in §6.4 — a `__using__/1`
+- Exercise: reproduce the `location: :keep` experiment in §7.4 — a `__using__/1`
   that emits `boom/0` raising an error, with and without `:keep`, and compare
   the `file:line` in each stacktrace
 
@@ -662,4 +662,4 @@ Elixir libraries grow syntax callers opt into line by line.
    generated function; no quoting flag does that.
 </details>
 
-**Next:** [Chapter 7 — Gradual Typing](07-gradual-typing.md)
+**Next:** [Chapter 8 — Gradual Typing](08-gradual-typing.md)

@@ -1,8 +1,8 @@
-# Chapter 26 — OTP Wisdom: Four Ideas That Hold Everything Up
+# Chapter 27 — OTP Wisdom: Four Ideas That Hold Everything Up
 
-Part V so far has been mechanics: processes and signals (Ch 22), the
-GenServer protocol (Ch 23), supervision trees (Ch 24), pattern matching's
-execution rules (Ch 25). This chapter steps back to the *wisdom* — the four
+Part V so far has been mechanics: processes and signals (Ch 23), the
+GenServer protocol (Ch 24), supervision trees (Ch 25), pattern matching's
+execution rules (Ch 26). This chapter steps back to the *wisdom* — the four
 ideas that make those mechanisms a coherent philosophy rather than a pile of
 features. Everything idiomatic in Elixir, from `{:ok, _}` tuples to Reactor
 sagas, is these ideas wearing different clothes.
@@ -11,7 +11,7 @@ sagas, is these ideas wearing different clothes.
 2. **Fail fast** — crash loudly on the impossible instead of limping on.
 3. **Pattern matching** — make state legible and illegal states unmatchable.
 4. **Packaging** — when a pattern repeats everywhere, distill it into a
-   library (Reactor, Oban, Broadway — Ch 13–14).
+   library (Reactor, Oban, Broadway — Ch 14–15).
 
 > **From Erlang you know:** none of this is new doctrine — it is the same
 > design principles Joe Armstrong articulated for Erlang. What Part V adds
@@ -19,10 +19,10 @@ sagas, is these ideas wearing different clothes.
 > concrete mechanism you have already traced — copy semantics, exit reasons,
 > receive marks, restart budgets.
 
-## 26.1 Isolation — No Shared State Means No Shared Fate
+## 27.1 Isolation — No Shared State Means No Shared Fate
 
 Every value in a process is unreachable from another process except as a
-copy in a mailbox (Ch 22 §22.1). That single fact cascades:
+copy in a mailbox (Ch 23 §23.1). That single fact cascades:
 
 - **Memory is private.** One process's runaway allocation or GC pause cannot
   stall another's heap.
@@ -33,7 +33,7 @@ copy in a mailbox (Ch 22 §22.1). That single fact cascades:
   under you.
 - **Failure is local by default** — which is why links and monitors exist:
   isolation cuts you off from others' failures, so the runtime gives you
-  explicit channels to opt back into hearing about them (Ch 22 §22.4).
+  explicit channels to opt back into hearing about them (Ch 23 §23.4).
 
 ### The Two Demons It Starves: Races and Deadlocks
 
@@ -60,14 +60,14 @@ process ever touches the number.
 **Deadlocks shrink to one visible shape.** There are no locks to order, so
 the classic lock-cycle deadlock cannot form. What remains is *message*
 deadlock — the synchronous-call cycle: A calls B while B calls A, each
-waiting inside `handle_call` (Ch 23 §23.8). Even there the runtime stays honest:
+waiting inside `handle_call` (Ch 24 §24.8). Even there the runtime stays honest:
 calls carry timeouts — 5000 ms by default — so the cycle ends with each
 participant exiting `{:timeout, {GenServer, :call, [args]}}` instead of a
 thread pool hung forever. Five seconds is the default, not milliseconds;
 size it deliberately, because a too-short timeout turns a slow-but-fine
 dependency into a spurious crash. The habit that removes even that: never `call` synchronously into
 a process that may be waiting on you — reply deferred (`GenServer.reply/2`,
-26.3) or go async.
+27.3) or go async.
 
 One honesty clause: isolation kills *data* races, not *logic* races.
 Check-then-act across two separate calls ("does the user exist?" … then
@@ -91,7 +91,7 @@ When a worker dies, the kernel does not care. When the kernel dies, the tree
 rebuilds everything beneath it. The wisdom: **design where crashes are
 allowed to happen**, then let them.
 
-## 26.2 Fail Fast — Crash Early, Restart Clean
+## 27.2 Fail Fast — Crash Early, Restart Clean
 
 Erlang-style systems do not primarily *handle* errors; they *classify* them
 and spend recovery effort only where it pays:
@@ -116,7 +116,7 @@ def handle_call(:pop, _from, [head | tail]), do: {:reply, head, tail}
 # Crashing here surfaces the real bug - who violated the protocol?
 ```
 
-This is only affordable because of §26.1 + Ch 24: crash damage stops at the
+This is only affordable because of §27.1 + Ch 25: crash damage stops at the
 process boundary, and restart cost is bounded by the tree's budget. Fail
 fast is not recklessness — it is the cheapest reliable recovery strategy
 once someone else owns the recovery.
@@ -150,11 +150,11 @@ contract (the table's first two rows); you simply stop pretending that
 scattering rescues through business logic makes a system reliable. It
 makes it quiet.
 
-## 26.3 Pattern Matching — Making State Legible
+## 27.3 Pattern Matching — Making State Legible
 
 Isolation gives each process private state; fail fast punishes broken
 invariants. Pattern matching is how you make those invariants *visible* —
-in the types-as-shapes, in the clauses, in the control flow (Ch 25).
+in the types-as-shapes, in the clauses, in the control flow (Ch 26).
 
 Three habits carry most of the value:
 
@@ -183,37 +183,37 @@ rather than silently computing nonsense.
 
 **Let the protocol live in the callbacks.** A GenServer whose
 `handle_call`/`handle_cast` clauses enumerate every request is
-self-documenting; the catch-all `handle_info` from Ch 23 §23.4 then makes stray
+self-documenting; the catch-all `handle_info` from Ch 24 §24.4 then makes stray
 traffic visible instead of queued-and-forgotten.
 
 The wisdom: pattern matching moves correctness checking from review-time
 hope ("does everyone handle this branch?") to runtime fact ("this clause
-does not match — crash now"), which is exactly what §26.2 wants.
+does not match — crash now"), which is exactly what §27.2 wants.
 
 Clauses stay readable because each names one recognizable situation and
 binds only its parts — no navigation bookkeeping, no flag simulation.
-See Ch 25 for the execution rules; the clause list doubles as the spec.
+See Ch 26 for the execution rules; the clause list doubles as the spec.
 
-## 26.4 Reactor — Wisdom Packaged Into a Workflow
+## 27.4 Reactor — Wisdom Packaged Into a Workflow
 
 The frameworks this chapter closes with are, at bottom, nothing exotic: **a
 process exchanging messages with other processes** — GenServer being the
 everyday example — arranging work that takes locks and thread pools
 elsewhere. That is why concurrency here is easy to make *work*: parallelism
 is "spawn more processes," coordination is "send and receive," and safety
-is §26.1's mailbox serialization instead of lock discipline.
+is §27.1's mailbox serialization instead of lock discipline.
 
 Run the ideas together and a familiar problem appears. Isolation says there
 is no cross-service transaction; fail fast says a failed step should just
 stop; but an order flow that charged a card must not leave the charge
 standing when shipping fails.
 
-> **Read Ch 14 first?** Then Reactor's API is already familiar to you, and
+> **Read Ch 15 first?** Then Reactor's API is already familiar to you, and
 > the rest of this section is the *why* — why the compensation semantics are
-> what they are. If you have not read Ch 14, the walkthrough here stands on
+> what they are. If you have not read Ch 15, the walkthrough here stands on
 > its own and needs no library at all. The resolution is the **saga**: run steps
 forward, remember completed work as data, undo it newest-first on failure.
-Here is the entire idea, using nothing but Ch 25's matching:
+Here is the entire idea, using nothing but Ch 26's matching:
 
 ```elixir
 defmodule MiniSaga do
@@ -242,24 +242,24 @@ reservation token), not the entering context — logged as `{name, undo, value}`
 
 Isolation, concurrency, and durability upgrades are canonical elsewhere:
 isolated steps via `Task.Supervisor.async_nolink` + `yield/shutdown` and
-parallel steps via `Task.async_stream` — see Ch 05 §5.5.2, do not duplicate
-here; durable logs via Oban/Reactor — see Ch 13–14. Reactor is §26.1–§26.3
+parallel steps via `Task.async_stream` — see Ch 06 §6.2, do not duplicate
+here; durable logs via Oban/Reactor — see Ch 14–15. Reactor is §27.1–§27.3
 compiled into a reusable shape.
 
-## 26.5 The Wisdom in One Table
+## 27.5 The Wisdom in One Table
 
 When a design decision stalls, locate it on this map:
 
 | Symptom or question | Governing idea | Mechanism |
 |---------------------|----------------|-----------|
-| "Where do I put state that must not die?" | isolation / error kernel | stable processes low in the tree (26.1) |
-| "Should I rescue and continue here?" | fail fast | only at boundaries; else crash (26.2) |
+| "Where do I put state that must not die?" | isolation / error kernel | stable processes low in the tree (27.1) |
+| "Should I rescue and continue here?" | fail fast | only at boundaries; else crash (27.2) |
 | "How do I represent 'no result'?" | pattern matching | `{:error, :not_found}`, never `nil` into logic |
-| "This branch is unreachable, surely" | pattern matching | make it crash — catch-all clause logs (26.3) |
-| "Multi-service rollback?" | packaging | saga: Reactor/Oban when durability matters (26.4) |
-| "One process per session/connection?" | isolation | Registry + DynamicSupervisor (Ch 24 §24.8) |
-| "Many actors updating one resource?" | isolation | one owning process; its mailbox serializes updates (26.1) |
-| "Who retries after failure?" | supervision | restart policy + budget, never hand-rolled loops (Ch 24 §24.4–24.5) |
+| "This branch is unreachable, surely" | pattern matching | make it crash — catch-all clause logs (27.3) |
+| "Multi-service rollback?" | packaging | saga: Reactor/Oban when durability matters (27.4) |
+| "One process per session/connection?" | isolation | Registry + DynamicSupervisor (Ch 25 §25.8) |
+| "Many actors updating one resource?" | isolation | one owning process; its mailbox serializes updates (27.1) |
+| "Who retries after failure?" | supervision | restart policy + budget, never hand-rolled loops (Ch 25 §25.4–25.5) |
 
 And the meta-wisdom that closes Part V: **when you feel the urge to build
 infrastructure — pools, retries, workflows — first write the twenty-line
@@ -274,12 +274,12 @@ is your product.
 - [Joe Armstrong's thesis](https://erlang.org/download/armstrong_thesis_2003.pdf)
   — *Making reliable distributed systems in the presence of software errors*;
   the intellectual foundation of everything in Part V
-- Ch 14 — Reactor's actual DSL: compensation policies (`:retry` /
+- Ch 15 — Reactor's actual DSL: compensation policies (`:retry` /
   fallback), declarative step graphs, undo ordering
 - Exercise idea: extend `MiniSaga` with per-step `max_retries` using
   backoff, then kill the node between two steps and observe what an
   in-memory log cannot save you from
-- Exercise idea: convert Ch 10's LiveView-per-session model into the error
+- Exercise idea: convert Ch 11's LiveView-per-session model into the error
   kernel vocabulary — which parts are kernel, which are expendable?
 
 ## Checkpoint
@@ -287,7 +287,7 @@ is your product.
 1. Why does isolation make fail fast *affordable*, rather than merely
    possible?
 2. Your GenServer receives a request that violates its protocol. What does
-   the wisdom say — return `{:error, _}` or exit? How do Ch 22–24 mechanisms
+   the wisdom say — return `{:error, _}` or exit? How do Ch 23–25 mechanisms
    carry out that answer?
 3. In the saga, why must compensation run newest-first?
 4. What does `async_nolink` + `Task.yield` change about a step crash, and
@@ -315,13 +315,13 @@ is your product.
 3. Later steps may depend on earlier effects — refunding before releasing
    inventory would be fine here, but reversing order generally undoes
    dependent effects before their dependencies, mirroring reverse shutdown
-   order in trees (Ch 24 §24.6).
+   order in trees (Ch 25 §25.6).
 4. A crashing step becomes a value (`{:exit, reason}`) delivered to the
    saga instead of a signal killing it — isolation turned a fatal signal
    into data that fail-fast policy can act on.
 5. When the flow must survive node restarts or deploys mid-saga: the undo
    log lives in memory, so you need durable jobs (Oban) or a real reactor
-   engine with persisted state (Ch 13–14).
+   engine with persisted state (Ch 14–15).
 6. Logic races: check-then-act split across two separate calls can
    interleave between the calls. Cure: move the decision into the single
    owning process so it executes against one consistent state.
@@ -340,9 +340,9 @@ is your product.
    clause list also doubles as the documentation of existing cases.
 </details>
 
-**Next:** [Chapter 27 — Debugging & Tracing](27-debugging-and-tracing.md) —
+**Next:** [Chapter 28 — Debugging & Tracing](28-debugging-and-tracing.md) —
 the Part V capstone: every tool for inspecting what the machinery did.
-From there, [Chapter 30 — The Migration Roadmap](../part-vi-practice/30-migration-roadmap.md)
+From there, [Chapter 31 — The Migration Roadmap](../part-vi-practice/31-migration-roadmap.md)
 returns you to practice.
 
 *[Back to table of contents](../README.md)*

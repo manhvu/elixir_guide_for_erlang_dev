@@ -54,11 +54,11 @@ like `gen_server:handle_call/3`. The differences are surface, not substance.
 
 ### Reductions: Why Every Process Gets Its Turn
 
-Unchanged — same 4000-reduction preemption slice as Erlang. Canonical home: Ch22 (Processes Deep Dive).
+Unchanged — same 4000-reduction preemption slice as Erlang. Canonical home: Ch23 (Processes Deep Dive).
 
 ### Distribution: Same spawn, Different Node
 
-Unchanged — cookies, `Node.connect/1`, MFA spawn. Prefer MFAs over closures on remote nodes. Canonical home: Ch22.
+Unchanged — cookies, `Node.connect/1`, MFA spawn. Prefer MFAs over closures on remote nodes. Canonical home: Ch23.
 
 ## 1.2 Where the Mindset Does Shift
 
@@ -88,7 +88,7 @@ instinct is a small macro or adopting a library whose DSL removes it. For
 your first months you will mostly *consume* macros (`use`, `import`) — but
 you should recognize what they are, because half of what makes Elixir
 libraries feel native is that they ship language-shaped APIs (deep dive in
-Ch 06).
+Ch 07).
 
 ### Shift 2: Names Carry Contracts
 
@@ -253,7 +253,7 @@ running on the same trunk you already know.
 
 ## 1.6 Same Terms, Same Ordering — New Names
 
-Same BEAM terms, same ordering, same comparison — Elixir adds `Kernel` wrappers (`:hello`, `%{}`, `Process`). Unchanged — see Ch22 for the full term table and ordering rules.
+Same BEAM terms, same ordering, same comparison — Elixir adds `Kernel` wrappers (`:hello`, `%{}`, `Process`). Unchanged — see Ch23 for the full term table and ordering rules.
 
 ```elixir
 iex> is_atom(:hello) && is_atom(true)
@@ -265,7 +265,7 @@ true                          # booleans ARE atoms, same as Erlang
 
 ### GC You Never Configure: One Heap Per Process
 
-Unchanged — per-process generational heaps, no global stop-the-world; large binaries share a ref-counted heap. Canonical home: Ch22.
+Unchanged — per-process generational heaps, no global stop-the-world; large binaries share a ref-counted heap. Canonical home: Ch23.
 
 ## 1.7 Truthy/Falsy: One Small Semantic Difference
 
@@ -319,7 +319,7 @@ Practical guidance:
 
 ## 1.8 Links and Monitors in Elixir Spelling
 
-Semantics are byte-for-byte Erlang's; only surface syntax differs. Unchanged — see Ch22 for trap_exit, `:DOWN`, and supervision assembly.
+Semantics are byte-for-byte Erlang's; only surface syntax differs. Unchanged — see Ch23 for trap_exit, `:DOWN`, and supervision assembly.
 
 | Primitive | Direction | Signal | Elixir spelling |
 |-----------|-----------|--------|-----------------|
@@ -338,7 +338,7 @@ Semantics are byte-for-byte Erlang's; only surface syntax differs. Unchanged —
   invariants and guards sections; see how many are annotated as Erlang BIFs
 - [Compatibility and deprecations](https://hexdocs.pm/elixir/compatibility-and-deprecations.html) —
   which OTP versions pair with which Elixir releases
-- Ch22 for reductions, term ordering, per-process GC, and links/monitors exercises
+- Ch23 for reductions, term ordering, per-process GC, and links/monitors exercises
 
 ## Checkpoint
 

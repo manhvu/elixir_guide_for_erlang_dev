@@ -1,9 +1,9 @@
-# Chapter 28 — LLM Integration & Agents
+# Chapter 29 — LLM Integration & Agents
 
 LLM inference doesn't mean rewriting your application outside the BEAM. The
 winning architecture: **BEAM orchestrates; a specialized runtime computes.**
 
-## 28.1 The Division of Labor
+## 29.1 The Division of Labor
 
 ```mermaid
 flowchart TD
@@ -35,11 +35,11 @@ computation, token generation/sampling, KV cache management.
 > The BEAM doesn't need to do every computation itself. It orchestrates
 > specialized runtimes extremely well.
 
-That thesis is Chapter 29's subject, developed as the five-layer chain and
+That thesis is Chapter 30's subject, developed as the five-layer chain and
 the deployment consequences. This chapter is the concrete version: adapters,
 streaming, RAG, and an agent loop you can run today.
 
-## 28.2 The Adapter Pattern
+## 29.2 The Adapter Pattern
 
 One interface, swappable transports (Port to llama.cpp binary, NIF into its
 library, HTTP to Ollama/vLLM/TGI, or local Nx/Bumblebee):
@@ -109,7 +109,7 @@ end
 ```
 
 An HTTP adapter wraps the Req code above; local inference wraps
-`Nx.Serving` (canonical API: Ch 21 §21.2; Bumblebee models: Ch 20).
+`Nx.Serving` (canonical API: Ch 22 §22.2; Bumblebee models: Ch 21).
 Selection becomes configuration, not code:
 
 ```elixir
@@ -131,11 +131,11 @@ end
 Forget a callback and the compiler warns — exactly as `-behaviour` does in
 Erlang. Same public API, open for extension without touching dispatch.
 
-## 28.3 Streaming Into LiveView
+## 29.3 Streaming Into LiveView
 
 Ollama streams NDJSON. With Req, `into: :self` makes the response body a
 lazy enumerable — a perfect fit. (For local `Nx.Serving` token-by-token
-streaming, the canonical API is Ch 21 §21.2 `Nx.Serving.streaming/1` —
+streaming, the canonical API is Ch 22 §22.2 `Nx.Serving.streaming/1` —
 this section covers only the HTTP/Ollama transport.) Two things to know about the modern `Req`
 shape: the body becomes a `%Req.Response.Async{}` struct (which *implements*
 `Enumerable`, so you iterate it rather than pattern-matching a "stream"), and
@@ -248,7 +248,7 @@ defmodule LLM.Lines do
 end
 ```
 
-## 28.4 Production Patterns
+## 29.4 Production Patterns
 
 | Pattern | Use Case |
 |---------|----------|
@@ -300,7 +300,7 @@ results =
 
 `max_concurrency` + `timeout`: GenStage's demand-based flow control in
 one option. (The underlying `Task.async_stream` failure semantics —
-laziness over tasks, the `{:ok, _}/{:exit, _}` contract — are Ch 05 §5.5.2;
+laziness over tasks, the `{:ok, _}/{:exit, _}` contract — are Ch 06 §6.2;
 note `max_concurrency` bounds parallelism, not provider rate — a 429
 still needs the retry policy below.)
 
@@ -329,7 +329,7 @@ not just per attempt. Four guardrails worth bolting on early:
 ### Zero-Shot Intent Routing: Classify Before You Generate
 
 The cheapest request is the one that never needs generation. Canonical
-code lives in Ch 20 §20.3 (`bart-large-mnli`,
+code lives in Ch 21 §21.3 (`bart-large-mnli`,
 `Bumblebee.Text.zero_shot_classification/3` + `Nx.Serving.run/2`) — this
 chapter keeps only the integration rules:
 
@@ -338,26 +338,26 @@ chapter keeps only the integration rules:
    no redeploy when the taxonomy changes.
 2. **Gate on confidence** — route argmax only above a calibrated threshold;
    below it, fall through to the LLM or a human queue.
-3. **Compose with the agent loop (§28.7)** — classification is the decider's
+3. **Compose with the agent loop (§29.7)** — classification is the decider's
    first stage: known intents dispatch straight to tools; open-ended text
    escalates to full generation.
 
-Pair with Ch 20 §20.7's MiniLM embeddings when routing needs semantic
+Pair with Ch 21 §21.7's MiniLM embeddings when routing needs semantic
 similarity rather than fixed labels — same serving pattern, vector outputs,
 brute-force ranking until pgvector earns its keep.
 
-## 28.5 A Complete RAG Pipeline
+## 29.5 A Complete RAG Pipeline
 
-Every step runs on the boundary discipline from Ch 18:
+Every step runs on the boundary discipline from Ch 19:
 
 ```elixir
 defmodule RAGPipeline do
   @doc """
-  1. Embed query        (Nx + EXLA/EMLX — Ch 20 text_embedding)
+  1. Embed query        (Nx + EXLA/EMLX — Ch 21 text_embedding)
   2. Vector search      (Postgres + pgvector / Redis)
-  3. Retrieve docs      (Ecto — Ch 11)
+  3. Retrieve docs      (Ecto — Ch 12)
   4. Generate answer    (LLM via Port/HTTP — this chapter)
-  5. Stream to user     (Phoenix LiveView — Ch 10)
+  5. Stream to user     (Phoenix LiveView — Ch 11)
   """
   def query(question) do
     embedding = Embeddings.embed(question)
@@ -396,7 +396,7 @@ every ranking it appears in (`k ≈ 60`). A dozen-line `Enum.flat_map/2` +
 across retrievers where raw similarity scores are not, so consensus wins
 with zero score-calibration step.
 
-## 28.6 The Agent Landscape
+## 29.6 The Agent Landscape
 
 The BEAM's primitives map onto agent requirements almost embarrassingly well:
 
@@ -411,7 +411,7 @@ The BEAM's primitives map onto agent requirements almost embarrassingly well:
 ### Jido — OTP-native autonomous agents
 
 Agents are immutable state structs with a schema, running (when needed)
-inside supervised `AgentServer` processes — the same machinery Ch 14
+inside supervised `AgentServer` processes — the same machinery Ch 15
 walked through:
 
 ```elixir
@@ -442,7 +442,7 @@ children = [
 LangChain for Elixir wires chat models, tool execution, and conversation
 state into a `LLMChain` value you drive step by step (`LangChain.Chains.LLMChain.new!/1`
 plus `add_message/2` and `run/2`). Reach for it when you want a ready-made
-chain/tool loop; reach for §28.7's hand-rolled version when you want zero
+chain/tool loop; reach for §29.7's hand-rolled version when you want zero
 framework.
 
 ### Instructor — structured output via Ecto schemas
@@ -474,7 +474,7 @@ end
 - **LlmComposer** — declare workflows as data (steps, parallel branches,
   loops), compile to executable graphs.
 
-## 28.7 Minimal Multi-Agent Demo (Pure OTP)
+## 29.7 Minimal Multi-Agent Demo (Pure OTP)
 
 You can build real multi-agent systems with nothing but GenServers:
 
@@ -576,12 +576,12 @@ restarts a wedged loop, and `:sys` traces every transition.
 - [Req docs](https://hexdocs.pm/req/Req.html) — streaming responses
   (`into: :self`), retries, and step instrumentation
 - [Instructor](https://hexdocs.pm/instructor/) — structured outputs via Ecto
-  schemas with automatic retry/validation (§28.6)
+  schemas with automatic retry/validation (§29.6)
 - [Jido](https://hexdocs.pm/jido/) — OTP-native agent framework; read its
-  supervision strategy against §28.7's hand-rolled version
+  supervision strategy against §29.7's hand-rolled version
 - [pgvector](https://github.com/pgvector/pgvector) — the Postgres side of the
-  RAG pipeline; pair with Ch 11's Ecto knowledge
-- Exercise idea: extend §28.5's RAGPipeline with real pgvector retrieval —
+  RAG pipeline; pair with Ch 12's Ecto knowledge
+- Exercise idea: extend §29.5's RAGPipeline with real pgvector retrieval —
   embed documents at write time with an Oban worker, query-time top-k in
   Ecto, stream answers through a LiveView
 - Practice Lab: [Lab 6 — Bumblebee Semantic Search](../part-vii-ai-practice-labs/livebooks/LAB6_bumblebee_semantic_search.livemd) —
@@ -603,4 +603,4 @@ restarts a wedged loop, and `:sys` traces every transition.
    Web: LiveView streaming to the user.
 </details>
 
-**Next:** [Chapter 29 — Architecture Philosophy](29-architecture-philosophy.md)
+**Next:** [Chapter 30 — Architecture Philosophy](30-architecture-philosophy.md)

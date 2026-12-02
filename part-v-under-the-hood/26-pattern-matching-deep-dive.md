@@ -1,4 +1,4 @@
-# Chapter 25 — Pattern Matching Deep Dive: How `=` Really Works
+# Chapter 26 — Pattern Matching Deep Dive: How `=` Really Works
 
 Pattern matching is the reflex you will use more than any other feature in
 Elixir — this chapter expands my
@@ -40,7 +40,7 @@ total
 One expression, three bindings: `result`, `payload`, then `total`/`items`
 — because matching nests like the terms do.
 
-## 25.1 `=` Is Unification With Rebinding
+## 26.1 `=` Is Unification With Rebinding
 
 In Erlang, `=` performs single-assignment unification: once `X` is bound,
 `X = 5` *compares*. In Elixir, `=` matches the pattern against the term;
@@ -86,7 +86,7 @@ list2
 #=> [4, 5, 6]
 ```
 
-## 25.2 How a Match Executes
+## 26.2 How a Match Executes
 
 Conceptually the runtime walks the pattern and the term together, top-down:
 
@@ -142,9 +142,9 @@ Rules worth internalizing because they explain otherwise-surprising errors:
   an exhausted `case`, `FunctionClauseError` for function dispatch. This is
   the article's fail-fast point wired directly into let-it-crash: a bad
   shape kills the process early with full context instead of poisoning
-  downstream state (Ch 22–24 own the recovery).
+  downstream state (Ch 23–25 own the recovery).
 
-## 25.3 Where Patterns Live
+## 26.3 Where Patterns Live
 
 Every construct below accepts full patterns — literals, pins, guards,
 nesting:
@@ -154,7 +154,7 @@ nesting:
 | function heads | the default dispatch style; clauses tried top-down |
 | anonymous `fn` heads | same, inline: `fn :ok -> true; _ -> false end` |
 | `case` | one term, many patterns; must handle what can arrive |
-| `receive` | mailbox scan per clause (§22.2's receive-mark pairs with this) |
+| `receive` | mailbox scan per clause (§23.2's receive-mark pairs with this) |
 | `with` `<-` | non-matching value *falls through* as the result |
 | `for` generators | non-matching elements are silently **filtered** |
 | `%Module{}` in args | struct-kind check plus field extraction |
@@ -193,7 +193,7 @@ warning: this clause for f/1 cannot match because a previous clause
 ```
 
 The compiler reorders nothing you wrote; it only refuses to compile dead
-clauses and builds efficient decision trees underneath (25.6). Put specific
+clauses and builds efficient decision trees underneath (26.6). Put specific
 clauses first, guards to narrow them, and the catch-all last.
 
 ### Defaults + multiple clauses = explicit header
@@ -228,7 +228,7 @@ match?({:ok, val}, {:ok, 1})
 #=> true        # but `val` does not exist out here - use case/= to extract
 ```
 
-## 25.4 Maps and Structs — Subset vs Kind Matching
+## 26.4 Maps and Structs — Subset vs Kind Matching
 
 Two asymmetries matter constantly:
 
@@ -260,7 +260,7 @@ pattern naming five keys costs five lookups against maps stored as sorted
 flat arrays (≤32 keys) or hash-tries (larger). Fine almost everywhere;
 relevant inside per-message loops.
 
-## 25.5 Binaries and Bitstrings — the Article's Core, Extended
+## 26.5 Binaries and Bitstrings — the Article's Core, Extended
 
 The article's progression is exactly right, and every example below is
 verified. Bytes first:
@@ -360,7 +360,7 @@ caveat that the view pins the whole original in memory until every view is
 gone; long-lived extractions of huge binaries should be copied explicitly
 (`:erlang.binary_copy/2`) or re-encoded.
 
-## 25.6 Under the BEAM Hood
+## 26.6 Under the BEAM Hood
 
 What the compiler actually builds from your patterns:
 
@@ -377,7 +377,7 @@ What the compiler actually builds from your patterns:
   index arithmetic.
 - **Map patterns lower to keyed lookups**, not iteration: no scanning of
   entries you did not name.
-- **`receive` pairs selective scan with unique refs** (22.2): the compiler's
+- **`receive` pairs selective scan with unique refs** (23.2): the compiler's
   receive-mark optimization exists precisely because function/case-style
   pattern matching runs over the mailbox too.
 
@@ -386,7 +386,7 @@ What the compiler actually builds from your patterns:
 > economics applies unchanged. Only the surface syntax differs, plus the
 > pin operator from Ch 02.
 
-## 25.7 A Workflow, Not Just Syntax
+## 26.7 A Workflow, Not Just Syntax
 
 The article's closing thought deserves the last word before practice:
 pattern matching is friendly to your brain because it is *declarative* —
@@ -451,7 +451,7 @@ writing the navigation code to reach inside. The habit that compounds:
    shape failures, different stage — which tells you where to look.
 </details>
 
-**Next:** [Chapter 26 — OTP Wisdom](26-otp-wisdom.md) — the last Part V
+**Next:** [Chapter 27 — OTP Wisdom](27-otp-wisdom.md) — the last Part V
 chapter: the judgement the mechanics imply.
 
 *[Back to table of contents](../README.md)*

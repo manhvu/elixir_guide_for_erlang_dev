@@ -1,4 +1,4 @@
-# Chapter 30 — The Migration Roadmap
+# Chapter 31 — The Migration Roadmap
 
 An 8-week, step-by-step plan from "I know Erlang" to "I ship in the Elixir
 ecosystem." Each phase has concrete actions, artifacts, and an exit checklist.
@@ -9,7 +9,7 @@ Adjust the pace — keep the order.
 **Do:**
 
 1. Install Elixir via your version manager (mise/asdf): target **Elixir
-   1.20.x** (gradual typing, Ch 07) on a current OTP release. The minimum for
+   1.20.x** (gradual typing, Ch 08) on a current OTP release. The minimum for
    this book is OTP 26+, but new projects should start on the latest stable
    line (OTP 28/29 as of writing) — check erlang.org and the Elixir
    "Compatibility and deprecations" page for the pairing.
@@ -40,7 +40,7 @@ an Elixir binary compiled against a different OTP than the one on `$PATH`.
    `-define`, structs vs records.
 3. Practice pipes until nested calls feel wrong: rewrite three list pipelines
    with `|>` + `Enum`.
-4. Read Ch 25 (pattern matching deep dive) and redo this phase's drills with
+4. Read Ch 26 (pattern matching deep dive) and redo this phase's drills with
    its rules in mind — pins instead of Erlang's auto-compare, map subset
    matching, binary segments. Week 1 is where Erlang reflexes cost you most;
    the deep dive names each trap before it bites.
@@ -49,7 +49,7 @@ an Elixir binary compiled against a different OTP than the one on `$PATH`.
 
 - [ ] Translated module compiles under `mix compile`
 - [ ] Can pattern-match a struct in a function head
-- [ ] Can explain what `^` (pin) changes versus a plain variable match (Ch 25)
+- [ ] Can explain what `^` (pin) changes versus a plain variable match (Ch 26)
 - [ ] Know when `"abc"` is a binary vs `~c"abc"` a charlist
 
 ### The Translation Drill, Side by Side
@@ -77,15 +77,15 @@ real goal.
 
 **Goal:** Mix replaces rebar3 muscle memory (Ch 03).
 
-1. `mix new drill --sup`; add a GenServer child — after skimming Ch 23, so
+1. `mix new drill --sup`; add a GenServer child — after skimming Ch 24, so
    the catch-all `handle_info`, call timeouts, and `terminate` truth table
    are right from day one; write ExUnit tests.
 2. Add a Hex dep, call an Erlang module (`:lists`, `:ets`) from Elixir code.
-3. Run `mix format`, `mix docs` (add ex_doc), build `mix release` (Ch 09).
+3. Run `mix format`, `mix docs` (add ex_doc), build `mix release` (Ch 10).
 4. Turn on the type checker: read every warning from `mix compile`
-   (Ch 07 §7.3's `typing_demo` scratch project is the sandbox).
+   (Ch 08 §8.3's `typing_demo` scratch project is the sandbox).
 5. Kill your own GenServer mid-request and watch the supervisor rebuild it
-   (Ch 22–24) — restart budgets, `:rest_for_one` ordering, and crash reports
+   (Ch 23–25) — restart budgets, `:rest_for_one` ordering, and crash reports
    read in dev cost nothing; in prod they cost incidents.
 
 **Exit checklist:**
@@ -94,7 +94,7 @@ real goal.
 - [ ] Release boots: `_build/prod/rel/drill/bin/drill start`
 - [ ] Fixed at least two gradual-typing warnings
 - [ ] Killed and restarted a supervised child on purpose, then explained the
-      crash report line by line (Ch 24)
+      crash report line by line (Ch 25)
 
 ### Read the Build Like a Profiler
 
@@ -115,7 +115,7 @@ same disease, better tooling.
 
 1. Convert an eager pipeline over large data to `Stream`; measure memory.
 2. Write one behaviour (with `@impl`) and one protocol with two `defimpl`s.
-3. Read a small library's source starting from its `__using__` macro (Ch 06).
+3. Read a small library's source starting from its `__using__` macro (Ch 07).
 
 **Exit checklist:**
 
@@ -124,7 +124,7 @@ same disease, better tooling.
 
 ## Phase 4 — Web (Week 4)
 
-**Goal:** ship a real-time feature (Ch 10).
+**Goal:** ship a real-time feature (Ch 11).
 
 1. `mix phx.new realtime_demo --live`; walk the generated supervision tree in
    Observer — recognize everything.
@@ -146,24 +146,24 @@ Work through the code in order, evaluating every block in your notebook:
 
 | Order | Source | Focus |
 |-------|--------|-------|
-| 1 | Ch 17 §17.3–17.7 | tensors, broadcasting, defn, autodiff |
-| 2 | Ch 19 §19.1–19.3 | MNIST MLP → custom grad loop → CNN |
-| 3 | Ch 20 §20.2–20.10 | HF models: text/vision/audio/embeddings |
+| 1 | Ch 18 §18.3–18.7 | tensors, broadcasting, defn, autodiff |
+| 2 | Ch 20 §20.1–20.3 | MNIST MLP → custom grad loop → CNN |
+| 3 | Ch 21 §21.2–21.10 | HF models: text/vision/audio/embeddings |
 | 4 | [Bumblebee example Livebooks](https://github.com/elixir-nx/bumblebee/tree/main/examples) | end-to-end community recipes |
 
-Round out the week with Scholar (Ch 13 §13.4) — `Scholar.Cluster.KMeans.fit/2`
+Round out the week with Scholar (Ch 14 §14.4) — `Scholar.Cluster.KMeans.fit/2`
 on synthetic blobs takes five minutes and proves traditional ML shares the
 same tensors and backends.
 
 Then productionize:
 
-1. Build Ch 21's blueprint app: `mix phx.new mnist_phoenix --live`, add the
-   four ML modules from §21.3, train, serve.
-2. Read your four modules against Ch 21's lessons
+1. Build Ch 22's blueprint app: `mix phx.new mnist_phoenix --live`, add the
+   four ML modules from §22.3, train, serve.
+2. Read your four modules against Ch 22's lessons
    (Model/Persistence/Serving/ServingManager).
 3. Modify one thing: batch size, backend, or add a probabilities endpoint.
 
-Backend selection reminder (Ch 18): EXLA everywhere for Bumblebee; EMLX only
+Backend selection reminder (Ch 19): EXLA everywhere for Bumblebee; EMLX only
 for plain Nx on Apple Silicon; BinaryBackend for CI/debugging.
 
 **Exit checklist:**
@@ -177,8 +177,8 @@ for plain Nx on Apple Silicon; BinaryBackend for CI/debugging.
 Pick ONE lane and go deep:
 
 - **Edge**: `mix nerves.new blinky`, burn to a Pi; wire one Circuits peripheral
-  (Ch 16). Stretch: AtomVM on an ESP32.
-- **Agents/RAG**: extend Ch 28's RAGPipeline with pgvector + Ollama adapter;
+  (Ch 17). Stretch: AtomVM on an ESP32.
+- **Agents/RAG**: extend Ch 29's RAGPipeline with pgvector + Ollama adapter;
   stream answers through a LiveView.
 - **Data platform**: Broadway pipeline from a queue into Ecto + Explorer
   analytics in Livebook (Operate mode attached to it).
@@ -192,8 +192,8 @@ Each checkpoint is observable — collect the evidence, don't self-certify:
 
 | Week | Milestone | Measurable exit |
 |------|-----------|-----------------|
-| 1 | Syntax | translated module compiles clean; 3 pipelines on `\|>`; pin rule explained (Ch 25) |
-| 2 | Tooling | `mix test` green, release boots, zero type warnings; forced child restart explained (Ch 24) |
+| 1 | Syntax | translated module compiles clean; 3 pipelines on `\|>`; pin rule explained (Ch 26) |
+| 2 | Tooling | `mix test` green, release boots, zero type warnings; forced child restart explained (Ch 25) |
 | 3 | Idioms | Stream memory numbers recorded; behaviour + protocol merged |
 | 4 | Web | two-tab update < 100 ms locally; forced job retry observed |
 | 5–6 | Numerical | MNIST > 95%; serving p95 latency logged |
@@ -215,7 +215,7 @@ Each checkpoint is observable — collect the evidence, don't self-certify:
 
 | Pitfall | Fix |
 |---------|-----|
-| Expecting bound vars to compare in patterns (Erlang reflex) | Elixir rebinds; use `^var` to compare (Ch 25) |
+| Expecting bound vars to compare in patterns (Erlang reflex) | Elixir rebinds; use `^var` to compare (Ch 26) |
 | Treating `"str"` as charlist | Strings are binaries; charlists are `~c"str"` (`'str'` is deprecated since 1.17) |
 | Expecting `10 / 4` to be integer division | `/` always returns floats; use `div/2`, `rem/2` (Ch 02) |
 | Using `=` where you mean exact equality | `==` is numeric-loose; `===` is the match-exact one (`1 === 1.0` is false) |
@@ -223,9 +223,9 @@ Each checkpoint is observable — collect the evidence, don't self-certify:
 | Writing macros early | Functions + behaviours cover 95%; macros are last resort |
 | Skipping `mix format` | It's canonical; enable in CI |
 | Reaching for Redis for queues/jobs | Postgres-backed Oban usually suffices |
-| Double-encoding JSON with Req | Pass maps to `json:`; don't pre-call `Jason.encode!` (Ch 28) |
+| Double-encoding JSON with Req | Pass maps to `json:`; don't pre-call `Jason.encode!` (Ch 29) |
 | Assuming `unless` is fine | Soft-deprecated in 1.18 (no warning emitted) — prefer `if not` / explicit `case`; `unless ... else` is the confusing case |
-| Using EMLX for Bumblebee notebooks | EXLA required today (Ch 18) |
+| Using EMLX for Bumblebee notebooks | EXLA required today (Ch 19) |
 | Expecting ORM-style implicitness | Ecto changesets are explicit by design |
 
 ### Migration Risk Register
@@ -269,9 +269,9 @@ Rule of thumb: never migrate data you cannot unmigrate, and ship dark
 ## Resources in This Guide
 
 - Ch 02 §2.6 — the Erlang↔Elixir keyword map, plus checkpoint drills per chapter
-- Ch 07 §7.3 — the gradual-typing sandbox recipe (`typing_demo`)
-- Ch 21 §21.3 — the production serving blueprint (`mnist_phoenix`, assembled)
-- Ch 22–25 (Part V) — deep dives to keep at hand when drills get real
+- Ch 08 §8.3 — the gradual-typing sandbox recipe (`typing_demo`)
+- Ch 22 §22.3 — the production serving blueprint (`mnist_phoenix`, assembled)
+- Ch 23–26 (Part V) — deep dives to keep at hand when drills get real
 
 ## Closing
 

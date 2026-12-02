@@ -1,14 +1,14 @@
-# Chapter 13 — Data, Jobs & Pipelines
+# Chapter 14 — Data, Jobs & Pipelines
 
-Persistence and declarative modeling got their own chapters (Ch 11 Ecto,
-Ch 12 Ash). This chapter covers durable background work and backpressured
+Persistence and declarative modeling got their own chapters (Ch 12 Ecto,
+Ch 13 Ash). This chapter covers durable background work and backpressured
 dataflow: Oban, Broadway/GenStage, and in-VM parallelism with Flow.
 Tabular/numerical work (Explorer, Scholar, Nx) lives in Part IV and LAB 2 —
-see §13.4 for the pointer.
-Every piece here is a composable library — the "pluggable" style from Ch 06 —
+see §14.4 for the pointer.
+Every piece here is a composable library — the "pluggable" style from Ch 07 —
 each one an OTP application you start in your supervision tree.
 
-## 13.1 Oban — Background Jobs as Supervised Processes
+## 14.1 Oban — Background Jobs as Supervised Processes
 
 Where Erlang shops roll their own job queues on top of a table + poller,
 Oban provides it with OTP semantics built in:
@@ -107,7 +107,7 @@ hand-rolled queues. (Prefer the named groups like `:all`/`:incomplete`
 over hand-listing states — partial explicit lists are deprecated and now
 warn at compile time.) `Oban.Testing` makes workers deterministic in tests.
 
-## 13.2 Broadway & GenStage — Backpressured Pipelines
+## 14.2 Broadway & GenStage — Backpressured Pipelines
 
 GenStage is demand-driven producer/consumer flow control: consumers *pull*
 only what they can process, producers wait for credit. Broadway builds
@@ -276,7 +276,7 @@ You have written this pattern before by hand: hashing a key to pick one
 gen_server from a pool of registered workers. Broadway just made it a one-line
 option with the batching machinery already wired around it.
 
-## 13.3 Tabular Data: Explorer and Scholar (Pointer)
+## 14.3 Tabular Data: Explorer and Scholar (Pointer)
 
 DataFrame and classical-ML work belongs with the numerical stack, not the
 job queue. The canonical coverage lives in Part IV and the labs:
@@ -286,17 +286,17 @@ job queue. The canonical coverage lives in Part IV and the labs:
   `Enum` list pipelines (which stay element-wise in BEAM memory). Under
   ~100k rows or irregular shapes, `Enum` wins — conversion overhead exceeds
   the vectorization gain. Full treatment + runnable code: LAB 2 (Iris) and
-  Ch 17–18 (`Nx` backends the frames run on).
+  Ch 18–19 (`Nx` backends the frames run on).
 - **Scholar** (scikit-learn niche — clustering, linear models, metrics, all
   as `defn` on Nx backends): narrower than scikit-learn (no trees/forests);
   pin your version and check the module list before writing the call. Full
-  treatment: LAB 2 §2–§3, Ch 19 §19.5 (when *not* to use Axon).
+  treatment: LAB 2 §2–§3, Ch 20 §20.5 (when *not* to use Axon).
 
 Rule of thumb: Oban/Broadway move work through time and across nodes;
 Explorer/Scholar/Nx transform data in place. Keep them in separate mental
 buckets — and separate chapters.
 
-## 13.4 Flow — In-VM Parallelism Without a Broker
+## 14.4 Flow — In-VM Parallelism Without a Broker
 
 The most common question from Erlang developers choosing among these is
 "what about in-VM parallelism without a broker?" That is
@@ -325,14 +325,14 @@ end)
 Flow has no persistence at all. It is the right tool for a nightly batch that
 can be re-run and the wrong tool for anything a user is waiting on.
 
-## 13.5 Composing Oban, Broadway, and Flow
+## 14.5 Composing Oban, Broadway, and Flow
 
 One application typically assembles these side by side: Oban for work that
 must survive restarts, Broadway/GenStage for continuous ingestion under load,
 Flow for parallel in-VM batches that can be re-run. Oban workers can enqueue
 Broadway input; Broadway sinks can insert Oban jobs for the durable tail.
 Each layer stays simple because the layer below absorbs its failure modes
-(full decision table: Ch 14 §14.4).
+(full decision table: Ch 15 §15.4).
 
 > **From Erlang you know:** each library above is an OTP application.
 > Start them in your child list, observe them in Observer, debug them like
@@ -375,4 +375,4 @@ Each layer stays simple because the layer below absorbs its failure modes
    waits on or that must survive restarts belongs in Oban/Broadway.
 </details>
 
-**Next:** [Chapter 14 — High-Level Process Frameworks](14-high-level-process-frameworks.md)
+**Next:** [Chapter 15 — High-Level Process Frameworks](15-high-level-process-frameworks.md)
