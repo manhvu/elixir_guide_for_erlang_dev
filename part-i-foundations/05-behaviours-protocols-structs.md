@@ -325,7 +325,7 @@ defimpl Inspect, for: Money do                 # powers iex echo / inspect/1
   def inspect(%Money{cents: cents}, _opts), do: "#Money<#{cents}c>"
 end
 
-iex> "total: #{%Money{cents: 1299}}"
+iex> "total: #{ %Money{cents: 1299} }"
 "total: $12.99"
 iex> inspect(%Money{cents: 2500})
 "#Money<2500c>"

@@ -442,7 +442,7 @@ end
 
 ```heex
 <tbody id="logs" phx-update="stream">
-  <tr :for={{id, log} <- @streams.logs} id={id}>
+  <tr :for={ {id, log} <- @streams.logs } id={id}>
     <td>{log.level}</td>
     <td>{log.message}</td>
   </tr>

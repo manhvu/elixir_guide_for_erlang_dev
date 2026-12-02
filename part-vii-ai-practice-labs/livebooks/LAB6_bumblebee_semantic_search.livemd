@@ -168,7 +168,7 @@ top5
   list -> list
 end
 |> Enum.zip(top5)
-|> Enum.map(fn {%{score: s}, hit} -> %{rerank_score: Float.round(s, 4), faq: hit.faq} end)
+|> Enum.map(fn { %{score: s}, hit} -> %{rerank_score: Float.round(s, 4), faq: hit.faq} end)
 |> Enum.sort_by(& &1.rerank_score, :desc)
 |> Kino.DataTable.new(name: "Cross-encoder re-ranking")
 ```

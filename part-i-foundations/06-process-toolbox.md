@@ -123,12 +123,12 @@ Task.await(task)   #=> 42
 
 # A crash in a linked task kills its caller:
 spawn_monitor(fn -> Task.async(fn -> raise "boom" end) |> Task.await() end)
-# the monitor receives {:DOWN, _, :process, _, {%RuntimeError{message: "boom"}, _}}
+# the monitor receives {:DOWN, _, :process, _, { %RuntimeError{message: "boom"}, _}}
 
 # Supervised, unlinked: failure becomes a value; caller survives.
 {:ok, sup} = Task.Supervisor.start_link()
 task = Task.Supervisor.async_nolink(sup, fn -> raise "boom" end)
-Task.yield(task)   #=> {:exit, {%RuntimeError{message: "boom"}, [...]}}
+Task.yield(task)   #=> {:exit, { %RuntimeError{message: "boom"}, [...]}}
 Process.alive?(self())  #=> true
 ```
 
@@ -146,14 +146,14 @@ Process.flag(:trap_exit, true)
 1..5
 |> Task.async_stream(fn n -> if n == 3, do: raise("boom"), else: n * 10 end)
 |> Enum.to_list()
-#=> [ok: 10, ok: 20, {:exit, {%RuntimeError{message: "boom"}, [...]}}, ok: 40, ok: 50]
+#=> [ok: 10, ok: 20, {:exit, { %RuntimeError{message: "boom"}, [...]}}, ok: 40, ok: 50]
 
 # Or keep the caller untrapped and start tasks under a supervisor:
 Task.Supervisor.async_stream_nolink(sup, 1..5, fn n ->
   if n == 3, do: raise("boom"), else: n * 10
 end)
 |> Enum.to_list()
-#=> [ok: 10, ok: 20, {:exit, {%RuntimeError{message: "boom"}, [...]}}, ok: 40, ok: 50]
+#=> [ok: 10, ok: 20, {:exit, { %RuntimeError{message: "boom"}, [...]}}, ok: 40, ok: 50]
 
 # Default on_timeout is :exit; :kill_task turns it into a stream value.
 1..3

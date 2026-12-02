@@ -313,8 +313,8 @@ pid = Process.whereis(Stack)
 # ... traffic ...
 :sys.statistics(pid, :get)
 #=> {:ok, [
-#     start_time:   {{2026, 10, 1}, {13, 33, 19}},
-#     current_time: {{2026, 10, 1}, {13, 33, 19}},
+#     start_time:   { {2026, 10, 1}, {13, 33, 19} },
+#     current_time: { {2026, 10, 1}, {13, 33, 19} },
 #     reductions:   60,
 #     messages_in:  1,
 #     messages_out: 0
